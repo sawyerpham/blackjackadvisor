@@ -1,14 +1,4 @@
 #!/usr/bin/env node
-// The live advisor: serves the dashboard and says when to sit, when to leave,
-// and how much to bet. Advisory only.
-//
-//   node src/server.js                                    live, attach to your Edge
-//   ATTACH=launch node src/server.js                      live, dedicated browser
-//   node src/server.js --replay data/feed-*.ndjson        replay a capture
-//   node src/server.js --replay data/*.ndjson --speed 20  ...faster
-//
-// Push is SSE, not a websocket: the dashboard only receives, and SSE needs no
-// dependency and no build step.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,12 +27,9 @@ const valueOf = (name, fallback) => {
 
 const REPLAY = flag('--replay');
 const SPEED = Number(valueOf('--speed', '20'));
-// Running capture.js alongside this would mean two CDP clients on one browser,
-// and whichever starts second reloads the table tab — killing the other's socket
-// mid-shoe. One process, one attach.
 const RECORD = flag('--record');
 
-// Files after --replay, up to the next flag.
+/** Resolve command-line capture patterns to existing files for offline replay. */
 function replayFiles() {
   const i = argv.indexOf('--replay');
   const out = [];
@@ -50,16 +37,11 @@ function replayFiles() {
   return existingFiles(out);
 }
 
-// ---------------------------------------------------------------- state ----
-
 let socketDropped = false;
-// Set from the dashboard when you saw something the feed cannot report.
 let manualUntrust = false;
 
 const tracker = new Tracker({
   onShoeClose(shoe) {
-    // A reshuffle is a clean slate: whatever hole a dropped socket left in the
-    // previous shoe cannot affect the next one.
     socketDropped = false;
     manualUntrust = false;
     const complete = shoe.startedClean && shoe.endedClean;
@@ -74,9 +56,6 @@ const tracker = new Tracker({
   },
 });
 
-// ------------------------------------------------------------ session log --
-// History, not accounting: a row per betting decision and per shoe, so you can
-// answer afterwards how often the count cleared the sit threshold.
 let sessionPath = null;
 let sessionOut = null;
 if (config.sessionLog && !REPLAY) {
@@ -89,9 +68,6 @@ function logRow(row) {
   sessionOut.write(JSON.stringify({ t: Date.now(), ...row }) + '\n');
 }
 
-// ---------------------------------------------------------- raw recording --
-// The same NDJSON capture.js writes, so analyze.js and rate.js consume it
-// unchanged.
 let feedPath = null;
 let feedOut = null;
 let frames = 0;
@@ -157,8 +133,6 @@ function finishRecording() {
 let lastAction = null;
 let lastLoggedRound = null;
 
-// How well everyone else is playing — seated or not. Your own seat is left out
-// at both ends: grades.js never scores it, and liveSeats below never names it.
 const grades = new Grades({
   evaluate: evaluatePosition,
   rules: config.rules,
@@ -171,27 +145,19 @@ const history = new History();
 function observe(msg, ts) {
   tracker.handle(msg, ts);
   grades.handle(msg, tracker);
-  // After the tracker, so the round key it compares against is current.
   history.handle(msg, tracker);
 }
 
 function currentState() {
   const state = advise(tracker, config, { socketDropped, manualUntrust });
-  // Occupied seats only — seatNames also remembers departed players — and never
-  // your own, which is what keeps you out of a panel about everyone else.
   const liveSeats = {};
   for (const seat of tracker.occupiedSeats) {
     if (seat === tracker.mySeat) continue;
     if (tracker.seatNames[seat]) liveSeats[seat] = tracker.seatNames[seat];
   }
   state.players = grades.standings(liveSeats, tracker.mySeat);
-  // Kept whether seated or not: what the table just did is worth the same
-  // either way, and unlike the standings it is not about the players.
   state.history = history.recent();
 
-  // Spectating-only: the standings are useful either way, but the situation
-  // bet-behind sizing is for is having no seat of your own. Absent rather than
-  // empty, so the dashboard hides the panel instead of showing an empty one.
   if (!state.seated) {
     state.behind = betBehind({
       players: state.players,
@@ -202,7 +168,10 @@ function currentState() {
   return state;
 }
 
-// One row per betting decision — the sampling point that matters.
+/**
+ * Record changes in the current advice state so the session log omits repeated dashboard
+ * updates.
+ */
 function maybeLogDecision(state) {
   if (state.phase !== 'Betting') return;
   const key = `${state.shoeIndex}:${state.rounds}`;
@@ -243,8 +212,6 @@ function log(msg) {
   process.stdout.write(`${new Date().toLocaleTimeString()}  ${msg}\n`);
 }
 
-// --------------------------------------------------------------- server ----
-
 const server = http.createServer((req, res) => {
   const url = (req.url || '/').split('?')[0];
 
@@ -261,9 +228,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // One direction only: there is no route back to trusted, because nothing you
-  // click can restore knowledge of a card that went past unseen. The reshuffle
-  // does that.
   if (url === '/untrust') {
     manualUntrust = true;
     log('shoe marked UNTRUSTED from the dashboard');
@@ -293,15 +257,12 @@ server.on('error', (e) => {
   throw e;
 });
 
-// Last resort: hand the URL to whatever the OS has registered. Used for
-// --replay, where there is no browser of our own to put it in.
+/** Open the supplied dashboard URL through the operating system for standalone viewing. */
 function openInDefaultBrowser(url) {
   const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
     : process.platform === 'darwin' ? ['open', [url]]
     : ['xdg-open', [url]];
   try {
-    // Detached and fully ignored: this is a convenience, and a machine with no
-    // handler registered must not take the advisor down with it.
     spawn(cmd, args, { detached: true, stdio: 'ignore' })
       .on('error', (e) => log(`could not open a browser (${e.code}) — open ${url} yourself`))
       .unref();
@@ -310,38 +271,20 @@ function openInDefaultBrowser(url) {
   }
 }
 
-// The dashboard goes in the SAME browser as the table, as a second window.
-//
-// It used to open your default browser, on the theory that a second tab would
-// background the table page and Chromium throttles hidden tabs, starving the
-// feed. MEASURED, and false here: with the dashboard focused the table page
-// still reports visibilityState 'visible' and fires ~20 timer ticks in 2s.
-// Playwright launches with --disable-background-timer-throttling,
-// --disable-backgrounding-occluded-windows and --disable-renderer-backgrounding,
-// and edge.js passes the same three. The theory is right for an ordinary browser
-// and wrong for this one — if those flags ever go away, a tab starves the feed
-// exactly as feared and DASHBOARD=window is the fix.
-//
-// DASHBOARD=window puts it in its own window of the same browser; DASHBOARD=os
-// uses your default browser; OPEN_DASHBOARD=0 opens nothing.
+/** Open the dashboard URL beside an optional feed window, falling back to the system browser. */
 async function openDashboard(url, feed = null) {
   const place = feed?.place ?? sideBySide(config.windowMonitor);
-  // Side by side needs two windows, so a known screen makes 'window' the
-  // default. Without one there is nothing to place and a tab is tidier.
   const how = process.env.DASHBOARD || (place ? 'window' : 'tab');
   if (process.env.OPEN_DASHBOARD === '0') return;
   if (how === 'os' || !feed?.context) { openInDefaultBrowser(url); return; }
 
   try {
     if (how === 'window') {
-      // Target.createTarget is the only way to ask Chromium for a new WINDOW;
-      // context.newPage() always gives a tab in the existing one.
       const anchor = feed.page ?? feed.context.pages()[0];
       if (!anchor) throw new Error('no page to attach a CDP session to');
       const cdp = await feed.context.newCDPSession(anchor);
       const { targetId } = await cdp.send('Target.createTarget', { url, newWindow: true });
       if (place) {
-        // Chromium opens the new window offset from the old one; move it.
         try {
           const { windowId } = await cdp.send('Browser.getWindowForTarget', { targetId });
           await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
@@ -359,7 +302,6 @@ async function openDashboard(url, feed = null) {
     }
     const tab = await feed.context.newPage();
     await tab.goto(url).catch(() => {});
-    // Leave the table in front: you should not have to click back to see cards.
     await (feed.page ?? feed.context.pages()[0])?.bringToFront().catch(() => {});
     log('dashboard opened as a tab in the table browser');
   } catch (e) {
@@ -370,16 +312,12 @@ async function openDashboard(url, feed = null) {
 
 server.listen(config.port, () => {
   log(`dashboard: http://localhost:${config.port}`);
-  // Live runs wait until the browser exists, so the dashboard can go into it;
-  // a replay has no browser of its own.
   if (REPLAY) openDashboard(`http://localhost:${config.port}`);
   log(`mode: ${REPLAY ? `replay x${SPEED}` : 'live'}${RECORD ? ' + recording' : ''}`);
   if (sessionPath) log(`session log: ${sessionPath}`);
 });
 
 setInterval(broadcast, 250);
-
-// --------------------------------------------------------------- sources ---
 
 if (REPLAY) {
   const files = replayFiles();
@@ -403,8 +341,6 @@ if (REPLAY) {
         try { rec = JSON.parse(line); } catch { continue; }
         if (rec.d !== 'recv' || typeof rec.p !== 'string') continue;
 
-        // Pace against the capture's own timestamps so phase countdowns and
-        // round rhythm look like a real session.
         if (prevT != null) {
           const wait = Math.min(2000, (rec.t - prevT) / SPEED);
           if (wait > 1) await new Promise((r) => setTimeout(r, wait));
@@ -436,9 +372,7 @@ if (REPLAY) {
     });
   } catch (e) {
     console.error(`\n${e.message}\n`);
-    // The recording file is opened before we attach, so a failed attach would
-    // otherwise litter data/ with zero-byte captures.
-    if (feedOut) { feedOut.end(); try { fs.unlinkSync(feedPath); } catch { /* already gone */ } }
+    if (feedOut) { feedOut.end(); try { fs.unlinkSync(feedPath); } catch {} }
     process.exit(1);
   }
   log(`attached (${feed.mode}) — open the blackjack table if it isn't already.`);

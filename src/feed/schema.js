@@ -1,9 +1,3 @@
-// Records the SHAPE of the feed, split by seated vs spectating: every field path
-// seen, tagged with which state it arrived in, so the two can be diffed without
-// reading 10MB of JSON by hand.
-
-// Seat letters and game/message ids would otherwise explode into one path per
-// seat and per round, burying the actual structure.
 const SEAT_KEY = /^[A-G]$/;
 const ID_KEY = /^[GM]\d{14}[A-Za-z0-9]+$/;
 
@@ -13,11 +7,15 @@ function collapse(key) {
   return key;
 }
 
+/**
+ * Summarize message types and field paths up to a depth limit for comparing seated and
+ * spectator feeds.
+ */
 export class SchemaRecorder {
   constructor({ maxDepth = 6 } = {}) {
     this.maxDepth = maxDepth;
-    this.types = new Map();       // _t -> { spectating, seated }
-    this.paths = new Map();       // "_t path" -> { n, spectating, seated, sample, type }
+    this.types = new Map();
+    this.paths = new Map();
   }
 
   record(msg, seated) {
@@ -35,7 +33,6 @@ export class SchemaRecorder {
     if (depth > this.maxDepth) return;
     if (Array.isArray(value)) {
       this.#note(t, `${prefix}[]`, value.length ? typeof value[0] : 'empty', seated, undefined);
-      // one representative element is enough to learn the element shape
       if (value.length) this.#walk(t, `${prefix}[]`, value[0], seated, depth + 1);
       return;
     }
@@ -68,7 +65,10 @@ export class SchemaRecorder {
     }
   }
 
-  // Message types and field paths that ONLY ever showed up while seated.
+  /**
+   * Return types and paths observed exclusively while seated to identify player-specific feed
+   * data.
+   */
   seatedOnly() {
     const types = [...this.types.entries()]
       .filter(([, c]) => c.seated > 0 && c.spectating === 0)

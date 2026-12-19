@@ -1,5 +1,3 @@
-// Paths resolve against the project root, not the working directory.
-
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 

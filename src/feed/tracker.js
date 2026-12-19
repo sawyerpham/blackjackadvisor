@@ -1,15 +1,6 @@
-// Casino bj.* messages -> exact shoe composition.
-//
-// Everything rides on the dedup rule. Hands arrive as CUMULATIVE arrays, and one
-// card code legitimately appears twice in a round (two seats holding "TH"), so
-// cards are deduped per (round, seat) over the multiset of that seat's cards —
-// see ingestSeat below.
-//
-// "**" is a face-down card: never counted, counted exactly once when it flips.
-
 export const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', 'T', 'J', 'Q', 'K'];
 export const SUITS = ['S', 'H', 'D', 'C'];
-export const DEALER_SEAT = '_DEALER'; // distinct from player seat "D"
+export const DEALER_SEAT = '_DEALER';
 
 const CARD_RE = /^([A2-9TJQK])([SHDC])$/;
 
@@ -17,7 +8,7 @@ export function parseCard(s) {
   if (typeof s !== 'string') return null;
   const up = s.toUpperCase();
   const m = CARD_RE.exec(up);
-  if (!m) return null; // covers "**" and any other placeholder
+  if (!m) return null;
   return { rank: m[1], suit: m[2], code: up };
 }
 
@@ -25,7 +16,10 @@ export function isHidden(s) {
   return typeof s === 'string' && !CARD_RE.test(s.toUpperCase());
 }
 
-// _at arrives in seconds (10 digits), ms (13) or ns (19). Normalize to ms.
+/**
+ * Convert numeric feed timestamps to milliseconds for round ordering, returning null for
+ * invalid input.
+ */
 export function normalizeTs(v) {
   if (typeof v !== 'number' || !isFinite(v)) return null;
   const d = Math.abs(Math.trunc(v)).toString().length;
@@ -35,34 +29,31 @@ export function normalizeTs(v) {
   return v / 1e6;
 }
 
-// Wagers that settle EARLY and say nothing about how the hand went: 21+3 and
-// pair on the opening cards, insurance at the peek. Kept out of the per-round
-// win/loss tally the felt colours seats by.
 const SIDE_BETS = new Set(['pair', '21+3', 'insurance']);
 
-// Which hand a wager belongs to, in the order the hands are drawn. Checked
-// against every split round in the captures where the two halves ended
-// differently — 24 of them, all in this order, none reversed. `double` rides
-// with the first hand because this table has no double after split.
 const HAND_BET = { main: 0, double: 0, split: 1 };
 
 function emptyShoe(index, startedClean, tStart) {
   return {
     index,
-    startedClean,          // true only if we saw the edge that opened it
-    endedClean: false,     // true only if we saw the edge that closed it
+    startedClean,
+    endedClean: false,
     tStart,
     tEnd: null,
-    cards: [],             // ordered [{code, rank, suit, round, seat, hand, idx, ts}]
+    cards: [],
     rounds: [],
     rankCounts: Object.fromEntries(RANKS.map((r) => [r, 0])),
     codeCounts: {},
-    cutSeenAtCard: null,   // cards dealt when cuttingCard fired
+    cutSeenAtCard: null,
     burnEvents: 0,
-    unknownRemoved: 0,     // cards known to have left the shoe, value never seen
+    unknownRemoved: 0,
   };
 }
 
+/**
+ * Turn feed messages into shoe and round state, invoking the supplied callbacks on new cards
+ * and closed shoes.
+ */
 export class Tracker {
   constructor(opts = {}) {
     this.onCard = opts.onCard || null;
@@ -72,8 +63,6 @@ export class Tracker {
     this.shoe = emptyShoe(0, false, null);
     this.shoes = [];
 
-    // "round|seat" -> Map(code -> how many counted for this seat this round).
-    // See ingestSeat for why this is a multiset and not a positional key.
     this.seen = new Map();
     this.roundKey = null;
     this.currentGameId = null;
@@ -87,47 +76,34 @@ export class Tracker {
     this.seatNames = {};
     this.warnings = [];
 
-    // Live table state, for the advisor. Composition needs none of it.
     this.phase = null;
     this.timeRemainingMs = null;
-    this.phaseAt = null;          // wall clock when the phase message arrived
+    this.phaseAt = null;
     this.mySeat = null;
     this.occupiedSeats = new Set();
 
-    // Live felt picture, dashboard only — the count comes from commit(). Raw
-    // feed strings, "**" included, so it can be checked against the table.
-    this.lastPlayerHands = {};    // seat -> array of hands, each an array of codes
+    this.lastPlayerHands = {};
     this.lastSeatScores = {};
-    // Whose turn it is. The feed marks the hand the table is waiting on with
-    // active:true and moves it seat by seat — a far better signal than
-    // dealingSequence, which is empty in most messages.
     this.lastSeatActive = {};
     this.lastDealerActive = false;
     this.dealingSequence = [];
     this.lastDealerScore = 0;
 
-    // Settled bets, every seat's and not just ours:
-    // {round, seat, bet, amount, payout, net, resultType}. net = payout -
-    // amount, so a Push (stake returned) is 0.
     this.results = [];
     this.settled = new Set();
-    // seat -> {net, done}: money settled this round, and whether the main bet is
-    // in. Cleared by startRound, which clears the felt marks.
     this.roundNet = {};
-    // The same money split by hand. A split can win one half and lose the
-    // other, and roundNet's sum cannot say so.
     this.handNet = {};
   }
 
-  // ---- message routing -----------------------------------------------------
-
+  /**
+   * Use a feed message and arrival time to update the table and counts consumed by the
+   * advisor.
+   */
   handle(msg, wallTs) {
     if (!msg || typeof msg !== 'object') return;
     const t = msg._t;
     if (typeof t !== 'string') return;
     this.msgTypes.set(t, (this.msgTypes.get(t) || 0) + 1);
-    // Wall clock, not the feed's _at — the betting countdown is compared against
-    // Date.now(), and replaying a capture must not skew it.
     this.lastWallTs = wallTs ?? Date.now();
 
     const ts = normalizeTs(msg._at) ?? wallTs ?? Date.now();
@@ -153,8 +129,7 @@ export class Tracker {
     }
   }
 
-  // Occupancy and, critically, whether WE are seated — the advisor needs to know
-  // whether it is telling you to sit down or to stand up.
+  /** Update occupancy and player names from a seat message for the live table display. */
   handleSeats(msg, wallTs) {
     if (!msg.seats || typeof msg.seats !== 'object') return;
     this.occupiedSeats = new Set(Object.keys(msg.seats));
@@ -165,9 +140,7 @@ export class Tracker {
     }
   }
 
-  // A bet appears first as {amount, status:'pending'} and later gains
-  // {resultType, payout}. The settled message repeats, so each wager is recorded
-  // once, keyed by round + seat + bet type.
+  /** Apply chip events to the current round and record settlements for player grading. */
   handleChips(msg) {
     if (!msg.chips || typeof msg.chips !== 'object') return;
     for (const [seat, bets] of Object.entries(msg.chips)) {
@@ -189,19 +162,11 @@ export class Tracker {
           net: v.payout - amount,
           resultType: v.resultType,
         });
-        // Summed rather than read off one `resultType`, so a split or a double
-        // lands as one verdict for the seat whatever the feed names the extra
-        // wagers.
         if (!SIDE_BETS.has(bet)) {
           const e = this.roundNet[seat] ?? (this.roundNet[seat] = { net: 0, done: false });
           e.net += v.payout - amount;
-          // The main bet cannot settle until the dealer has drawn, so it is the
-          // signal the hand is over. The SIDE_BETS list alone is not enough: any
-          // new early-settling type would mark a live seat won or lost.
           if (bet === 'main') e.done = true;
 
-          // And again per hand, by the same rule — `main` closes the first hand,
-          // `split` the second; a double settles with its hand, not ahead of it.
           const idx = HAND_BET[bet];
           if (idx != null) {
             const hands = this.handNet[seat] ?? (this.handNet[seat] = []);
@@ -236,7 +201,6 @@ export class Tracker {
     if (typeof msg.phase === 'string') this.phases.add(msg.phase);
     if (msg.gameId) this.noteGameId(msg.gameId, ts);
 
-    // Edge detection: flags stay true across repeated messages.
     const flags = ['changeCards', 'cuttingCard', 'burnCard'];
     for (const f of flags) {
       const now = msg[f] === true;
@@ -257,10 +221,6 @@ export class Tracker {
     }
   }
 
-  // changeCards is NEVER true here (141 bj.Game messages, zero rises).
-  // cuttingCard is the only shoe-lifecycle signal: true at the cut card, held
-  // through the last round, falling at the reshuffle. That falling edge is the
-  // shoe boundary; using changeCards merged every shoe into one bucket.
   onFlagFall(flag, ts) {
     if (flag === 'cuttingCard') this.closeShoe(ts, true);
   }
@@ -278,13 +238,12 @@ export class Tracker {
     this.ingestHands(msg.dealerHand, msg.playerHands, ts, msg.gameId, msg.dealingSequence);
   }
 
-  // ---- round boundaries ----------------------------------------------------
-
+  /**
+   * Use a game identifier and timestamp to align the current round with the feed's round
+   * boundaries.
+   */
   noteGameId(gameId, ts) {
     if (!gameId || gameId === this.currentGameId) return;
-    // A bj.Hands for round N+1 often beats the bj.Game naming it, so dealer
-    // regression opens a synthetic round. Adopt the real id in place —
-    // startRound would clear `seen` and recount everything already committed.
     this.currentGameId = gameId;
     this.startRound(gameId, ts);
   }
@@ -300,16 +259,14 @@ export class Tracker {
     this.shoe.rounds.push(this.roundKey);
   }
 
-  // bj.Hands carries no gameId, so it can arrive for round N+1 before the
-  // bj.Game announcing N+1. Dealer-hand regression is the backstop: a shorter
-  // hand, or a hole card reappearing, means a new round started.
+  /**
+   * Detect a new deal by comparing dealer cards with the previous snapshot when the game ID is
+   * late.
+   */
   dealerSuggestsNewRound(dealerCards) {
     const prev = this.lastDealerCards;
     if (!prev.length || !dealerCards.length) return false;
     if (dealerCards.length < prev.length) return true;
-    // A hidden card where a real one was, at the SAME index. "Any hidden now,
-    // none before" false-positives every round: [QS] -> [QS,"**"] is ordinary
-    // dealing here, and splitting there recommitted every seat's cards.
     const shared = Math.min(prev.length, dealerCards.length);
     for (let i = 0; i < shared; i++) {
       if (isHidden(dealerCards[i]) && !isHidden(prev[i])) return true;
@@ -319,8 +276,10 @@ export class Tracker {
     return false;
   }
 
-  // ---- card ingestion ------------------------------------------------------
-
+  /**
+   * Merge timestamped hands and dealing order into the round count and the displayed table
+   * state.
+   */
   ingestHands(dealerHand, playerHands, ts, gameId, dealingSequence) {
     if (gameId) this.noteGameId(gameId, ts);
 
@@ -346,10 +305,10 @@ export class Tracker {
     this.noteTablePicture(dealerHand, playerHands, dealingSequence);
   }
 
-  // Display-only mirror of the last bj.Hands, separate from ingestSeat, which is
-  // a one-way ratchet — the felt has to empty out between rounds. An unoccupied
-  // seat is absent from playerHands, so "no key" and "no cards yet" stay
-  // distinguishable.
+  /**
+   * Update the visible hands and active seats from a snapshot so the display can clear between
+   * deals.
+   */
   noteTablePicture(dealerHand, playerHands, dealingSequence) {
     if (Array.isArray(dealingSequence)) this.dealingSequence = dealingSequence.slice();
     this.lastDealerScore = Number(dealerHand?.score) || 0;
@@ -370,22 +329,13 @@ export class Tracker {
     this.lastSeatActive = active;
   }
 
-  // Per (round, seat) over the MULTISET of that seat's cards, not per position.
-  // The collection only grows within a round, so new cards are the positive
-  // delta.
-  //
-  // Positional keying broke on splits, where hand 0 shrinks and a new hand takes
-  // the card that left it:
-  //
-  //   E:[AC AD] -> E:[AC][AD] -> E:[AC 6H][AD] -> E:[AC 6H][AD 2C]
-  //
-  // That undercounted one card and overcounted another per split. A multiset
-  // makes the rearrangement a no-op. Still per seat, so two seats holding TH in
-  // one round are independent and both counted.
+  /**
+   * Count only increases in each card's multiplicity at a seat so splits and repeated
+   * snapshots preserve the shoe.
+   */
   ingestSeat(seat, hands, ts) {
     const key = `${this.roundKey}|${seat}`;
 
-    // "**" contributes nothing until it flips.
     const current = new Map();
     const where = new Map();
     hands.forEach((hand, handIdx) => {
@@ -406,7 +356,7 @@ export class Tracker {
 
     for (const [code, n] of current) {
       const already = counted.get(code) || 0;
-      if (n <= already) continue;          // unchanged, or a hand shrank
+      if (n <= already) continue;
       const pos = where.get(code) || { handIdx: 0, idx: 0 };
       for (let i = already; i < n; i++) {
         this.commit(parseCard(code), seat, pos.handIdx, pos.idx, ts);
@@ -434,12 +384,11 @@ export class Tracker {
     if (this.onCard) this.onCard(rec, this.shoe);
   }
 
-  // ---- shoe boundaries -----------------------------------------------------
-
+  /**
+   * Use the boundary time and trust flag to archive a dealt shoe and reset tracking for the
+   * next one.
+   */
   closeShoe(ts, clean) {
-    // Nothing dealt yet, so this is already a fresh shoe. Two boundary signals
-    // can land back to back (changeCards rising in the same message that drops
-    // cuttingCard); don't spin the index or lose the clean-start flag.
     if (this.shoe.cards.length === 0) {
       this.shoe.startedClean = true;
       this.shoe.tStart = ts;
@@ -457,8 +406,10 @@ export class Tracker {
     this.lastDealerCards = [];
   }
 
-  // Idempotent: shutdown can fire twice (SIGINT and context close), and a second
-  // push would duplicate the in-progress shoe in the summary.
+  /**
+   * Finalize any partial shoe once at shutdown and return the full list for the capture
+   * summary.
+   */
   finish(ts = Date.now()) {
     if (this.finished) return this.shoes;
     this.finished = true;
@@ -470,11 +421,15 @@ export class Tracker {
     return this.shoes;
   }
 
-  // Only shoes watched open to close give a real penetration number.
+  /** Return only shoes tracked from shuffle to shuffle for penetration statistics. */
   completeShoes() {
     return this.shoes.filter((s) => s.startedClean && s.endedClean);
   }
 
+  /**
+   * Subtract observed ranks from the supplied deck count to build the evaluator's remaining
+   * shoe.
+   */
   remaining(decks) {
     const out = {};
     for (const r of RANKS) out[r] = decks * 4 - (this.shoe.rankCounts[r] || 0);
@@ -482,7 +437,10 @@ export class Tracker {
   }
 }
 
-// If one exact card (e.g. "TH") showed up 7 times, the shoe holds >= 7 decks.
+/**
+ * Return the largest multiplicity of any exact card as a minimum deck count for a recorded
+ * shoe.
+ */
 export function deckLowerBound(shoe) {
   const counts = Object.values(shoe.codeCounts);
   return counts.length ? Math.max(...counts) : 0;
