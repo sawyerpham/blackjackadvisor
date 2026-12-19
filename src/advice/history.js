@@ -1,19 +1,12 @@
-// The last few completed rounds, for the dashboard's recap strip. An observer
-// like grades.js: nothing here touches tracker.js.
-//
-// The live round is re-snapshotted every message and pushed when `roundKey`
-// changes, so what lands is the tracker's LAST state for that round. Waiting
-// for the boundary would be too late — startRound() clears `roundNet` and
-// `lastDealerCards` on that same message.
-
 import { SEATS, settledResult } from './advisor.js';
 
 export const HISTORY_MAX = 4;
 
+/** Retain up to the configured number of completed tracker rounds for the dashboard recap. */
 export class History {
   constructor(max = HISTORY_MAX) {
     this.max = max;
-    this.rounds = [];   // newest LAST; the dashboard reverses it
+    this.rounds = [];
     this.key = null;
     this.live = null;
   }
@@ -22,7 +15,6 @@ export class History {
     if (!tracker) return;
     const key = tracker.roundKey;
     if (key !== this.key) {
-      // The round turned over, so `this.live` is the finished one.
       if (this.live && this.live.seats.length) this.push(this.live);
       this.key = key;
       this.live = null;
@@ -40,7 +32,7 @@ export class History {
   }
 }
 
-// Dealt seats only: `lastPlayerHands` keeps a departed player's entry around.
+/** Return the dealer and dealt seats from a tracker reading before the next round clears them. */
 function snapshot(tracker) {
   const seats = [];
   for (const seat of SEATS) {
@@ -51,7 +43,6 @@ function snapshot(tracker) {
       name: tracker.seatNames?.[seat] || null,
       mine: tracker.mySeat === seat,
       hands: hands.map((h) => h.slice()),
-      // Same rule the felt's outline uses, so the two cannot disagree.
       result: settledResult(tracker.roundNet?.[seat]),
     });
   }

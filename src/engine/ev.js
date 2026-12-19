@@ -1,21 +1,7 @@
-// Player advantage from exact remaining-shoe composition. Every rank carries
-// its own effect of removal; Hi-Lo compresses 13 ranks into three tags for
-// humans, and is kept here only as a displayed sanity readout.
-//
-//   advantage(remaining) = BASE + (52 / cardsLeft) * SUM_i removed_i * c_i
-//
-// The 52/cardsLeft factor is what makes it a *true* count. evtest.js regresses
-// the model against Hi-Lo: slope ~0.5% per true count, intercept at the
-// off-the-top edge.
-
 import { RANKS } from '../feed/tracker.js';
 
-// 8D, S17, no DAS, one split, 3:2, no surrender, no peek on a ten. Enumerated
-// against the engine over every opening deal, not estimated.
 export const BASE_ADVANTAGE = -0.007075;
 
-// Griffin shape. Removing a low card leaves the shoe ten-rich, hence positive
-// for 2-6. Scale is set by CALIBRATION below.
 export const EOR_SHAPE = {
   A: -0.61,
   2: +0.38,
@@ -37,19 +23,13 @@ export const HILO_TAG = {
   T: -1, J: -1, Q: -1, K: -1,
 };
 
-// Advantage per +1 true count, multi-deck. The model is anchored to this.
 export const ADV_PER_TRUE_COUNT = 0.005;
 
-// Centre the shape so it sums to zero. Published tables don't (this one sums to
-// -0.05), and an unbalanced set drifts with depth on a balanced shoe. Skipping
-// this put the regression intercept at -0.725% instead of -0.500%.
 const EOR_CENTERED = (() => {
   const mean = RANKS.reduce((a, r) => a + EOR_SHAPE[r], 0) / RANKS.length;
   return Object.fromEntries(RANKS.map((r) => [r, EOR_SHAPE[r] - mean]));
 })();
 
-// Scale so one Hi-Lo unit produces ADV_PER_TRUE_COUNT, anchored on the mean
-// |EoR| across the ranks Hi-Lo tags.
 const CALIBRATION = (() => {
   const plus = RANKS.filter((r) => HILO_TAG[r] > 0);
   const minus = RANKS.filter((r) => HILO_TAG[r] < 0);
@@ -57,7 +37,6 @@ const CALIBRATION = (() => {
   return ADV_PER_TRUE_COUNT / ((mean(plus) + mean(minus)) / 2);
 })();
 
-// Advantage change per card removed, per deck remaining.
 export const EOR = Object.fromEntries(
   RANKS.map((r) => [r, EOR_CENTERED[r] * CALIBRATION])
 );
@@ -78,17 +57,20 @@ export function runningCount(remaining, decks) {
   return rc;
 }
 
-// Undefined below a quarter deck — the divisor explodes.
+/** Normalize the Hi-Lo count by decks left for display, returning zero below a quarter deck. */
 export function trueCount(remaining, decks) {
   const n = cardsLeft(remaining);
   if (n < 13) return 0;
   return runningCount(remaining, decks) / (n / 52);
 }
 
-// A fraction: 0.0062 = +0.62%.
+/**
+ * Use missing ranks and shoe depth to estimate the player's fractional edge for the betting
+ * ramp.
+ */
 export function advantage(remaining, decks) {
   const n = cardsLeft(remaining);
-  if (n < 13) return BASE_ADVANTAGE;      // too thin to say anything useful
+  if (n < 13) return BASE_ADVANTAGE;
   const full = cardsPerRank(decks);
   let sum = 0;
   for (const r of RANKS) {
@@ -98,7 +80,10 @@ export function advantage(remaining, decks) {
   return BASE_ADVANTAGE + (52 / n) * sum;
 }
 
-// How rich or poor each rank is versus a full shoe, for the UI heat map.
+/**
+ * Compare remaining rank counts with their expected share of a full shoe for the dashboard
+ * heat map.
+ */
 export function rankSkew(remaining, decks) {
   const n = cardsLeft(remaining);
   const full = cardsPerRank(decks);
@@ -111,4 +96,3 @@ export function rankSkew(remaining, decks) {
   }
   return out;
 }
-

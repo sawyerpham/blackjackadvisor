@@ -1,13 +1,5 @@
-// P(dealer finishes 17..21 | bust), recursing over draws WITHOUT replacement —
-// which is what a fixed probability table cannot do.
-//
-// T/J/Q/K are interchangeable here, so the recursion works in VALUE space
-// (A, 2..9, 10): branching factor 10 instead of 13, the difference between
-// finishing instantly and not finishing.
-
 import { RANKS } from '../feed/tracker.js';
 
-// If the table hits soft 17, flipping this moves insurance and playing edges.
 export const HIT_SOFT_17 = false;
 
 export const VALUES = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10'];
@@ -39,7 +31,10 @@ export function handTotal(values) {
 const OUTCOMES = [17, 18, 19, 20, 21, 'bust'];
 const zero = () => ({ 17: 0, 18: 0, 19: 0, 20: 0, 21: 0, bust: 0 });
 
-// `dealerCards` are the ranks showing, e.g. ['A'] or ['T','6'].
+/**
+ * Return dealer finish probabilities from remaining ranks, visible cards and the soft-17 rule
+ * for hand evaluation.
+ */
 export function dealerOutcomes(remaining, dealerCards) {
   const pool = valuePool(remaining);
   let left = 0;
@@ -57,8 +52,6 @@ export function dealerOutcomes(remaining, dealerCards) {
       out[total] = 1;
       return out;
     }
-    // Total, softness and the pool fully determine the future, and the pool is
-    // captured by its own counts — so draw ORDER never matters.
     const key = `${total}${soft ? 's' : 'h'}|${VALUES.map((v) => pool[v]).join(',')}`;
     const hit = memo.get(key);
     if (hit) return hit;
@@ -80,15 +73,17 @@ export function dealerOutcomes(remaining, dealerCards) {
   return recurse(start, left);
 }
 
-// Purely the ten-density of the remainder. Pays 2:1, so it turns profitable
-// once more than a third of the unseen cards are tens.
+/**
+ * Compute the return per unit of insurance from the fraction of ten-value cards left in the
+ * shoe.
+ */
 export function insuranceEdge(remaining) {
   let left = 0;
   for (const r of RANKS) left += remaining[r] || 0;
   if (left <= 0) return { pTen: 0, edge: -1, take: false, breakEven: 1 / 3 };
   const tens = TEN_RANKS.reduce((a, r) => a + (remaining[r] || 0), 0);
   const pTen = tens / left;
-  const edge = pTen * 2 - (1 - pTen);   // win 2 with prob pTen, lose 1 otherwise
+  const edge = pTen * 2 - (1 - pTen);
   return { pTen, edge, take: edge > 0, breakEven: 1 / 3 };
 }
 

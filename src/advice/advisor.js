@@ -1,14 +1,8 @@
-// Tracker state -> a decision you can act on. Advisory only.
-//
-// Selective play: watch from outside, sit only on a positive shoe, stand up
-// rather than idle. Standing up is what sidesteps kickoutAfterIdleGames: 3.
-
 import { RANKS, parseCard } from '../feed/tracker.js';
 import { advantage, trueCount, runningCount, cardsLeft, rankSkew } from '../engine/ev.js';
 import { dealerOutcomes, insuranceEdge } from '../engine/dealer.js';
 import { playAdvice } from '../engine/play.js';
 
-// The dealer recursion costs a few ms and only changes when a card is dealt.
 let dealerMemo = { key: null, value: null };
 function dealerView(remaining, upcard, dealt) {
   if (!upcard) return null;
@@ -21,18 +15,18 @@ function dealerView(remaining, upcard, dealt) {
 }
 
 export const ACTIONS = {
-  OUT: 'OUT',          // not seated, count is not worth joining
-  SIT: 'SIT',          // not seated, count is good — take a seat and bet
-  STAY: 'STAY',        // seated, count still good — keep betting
-  LEAVE: 'LEAVE',      // seated, count has gone — stand up
-  WAIT: 'WAIT',        // can't advise (untrusted shoe, or mid-round)
+  OUT: 'OUT',
+  SIT: 'SIT',
+  STAY: 'STAY',
+  LEAVE: 'LEAVE',
+  WAIT: 'WAIT',
 };
 
-// The composition means something only if we watched from a clean reshuffle
-// with no gap; otherwise say so rather than report a wrong edge.
+/**
+ * Return whether the tracker and connection history support using the current shoe for betting
+ * advice.
+ */
 export function trustState(tracker, { socketDropped, manualUntrust } = {}) {
-  // For what the feed cannot report: a misdeal, a misread card, a hand played
-  // off-camera. Only ever moves in the safe direction; clears at the reshuffle.
   if (manualUntrust) {
     return { trusted: false, reason: 'marked untrusted by you — clears at the next reshuffle' };
   }
@@ -48,19 +42,16 @@ export function trustState(tracker, { socketDropped, manualUntrust } = {}) {
   return { trusted: true, reason: 'watched from a clean reshuffle' };
 }
 
-// In units of the table minimum: rises with edge, capped.
+/** Convert the estimated edge and configured ramp into a capped count of minimum bets. */
 export function betUnitsFor(adv, cfg) {
   if (adv <= 0) return 0;
   const units = Math.round(adv / cfg.advantagePerUnit);
   return Math.max(1, Math.min(cfg.betCap, units));
 }
 
-// Deal order, which is also alphabetical. A is first base, at a seated player's
-// right, so the dashboard mirrors this array by default.
 export const SEATS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
 
-// Null until the MAIN bet settles — the only wager that waits for the dealer.
-// A push (0) is a result, not a gap.
+/** Map a main wager record to its outcome for seat coloring, returning null until settlement. */
 export function settledResult(entry) {
   if (!entry || !entry.done) return null;
   if (entry.net > 0) return 'win';
@@ -72,22 +63,17 @@ function tablePicture(tracker) {
   const dealingTo = (tracker.dealingSequence || []).map((d) => String(d).split('-')[0]);
   const seats = SEATS.map((seat) => {
     const hands = tracker.lastPlayerHands[seat] || null;
-    // Who the table is waiting on. dealingSequence is empty in most messages.
     const acting = tracker.lastSeatActive?.[seat] || [];
     const occupied = tracker.occupiedSeats.has(seat) || hands != null;
     return {
       seat,
       occupied,
-      // Gated on occupancy: tracker.seatNames never forgets a departed player,
-      // so ungated it leaves the last occupant's name on an empty chair.
       name: occupied ? (tracker.seatNames?.[seat] || null) : null,
       mine: tracker.mySeat === seat,
       dealing: dealingTo.includes(seat),
       acting: acting.includes(true),
       activeHand: acting.indexOf(true) < 0 ? null : acting.indexOf(true),
       result: settledResult(tracker.roundNet?.[seat]),
-      // Per hand, in the order the hands are drawn. A split can win one half and
-      // lose the other, which `result` — their sum — reports as a push.
       handResults: Array.from(tracker.handNet?.[seat] || [], settledResult),
       hands: hands || [],
       scores: tracker.lastSeatScores[seat] || [],
@@ -104,8 +90,10 @@ function tablePicture(tracker) {
   };
 }
 
-// Skips "**" — an unshown card cannot be evaluated. After a split,
-// dealingSequence ("C-Second") names which hand the table is waiting on.
+/**
+ * Return the visible ranks and split index for the tracked player's current decision, or null
+ * when absent.
+ */
 function ourHand(tracker) {
   const seat = tracker.mySeat;
   if (!seat) return null;
@@ -124,7 +112,7 @@ function ourHand(tracker) {
   return { index: idx, cards: cards.map((c) => parseCard(c).rank), splitsTaken: hands.length - 1 };
 }
 
-// From active:true. dealingSequence would blink off between cards.
+/** Find the active seat in a table snapshot and return its playable hand for spectator advice. */
 function actingHand(tracker) {
   for (const seat of SEATS) {
     const flags = tracker.lastSeatActive?.[seat];
@@ -148,7 +136,10 @@ function actingHand(tracker) {
 
 const TENS = ['T', 'J', 'Q', 'K'];
 
-// Aces count 11 while that fits.
+/**
+ * Return the highest playable total for a rank list, counting aces low as needed to avoid a
+ * bust.
+ */
 export function handTotal(ranks) {
   let total = 0;
   let aces = 0;
@@ -160,9 +151,12 @@ export function handTotal(ranks) {
   return total;
 }
 
-// Over 21 there is nothing to decide, but the engine still reports "stand".
 const BUSTED = { action: 'bust', ev: {}, isBlackjack: false, margin: 0, thinking: false };
 
+/**
+ * Combine tracker state, rules and connection health into the dashboard's counts, wagers and
+ * hand advice.
+ */
 export function advise(tracker, cfg, { socketDropped = false, manualUntrust = false, now = Date.now() } = {}) {
   const decks = cfg.decks;
   const shoe = tracker.shoe;
@@ -176,7 +170,6 @@ export function advise(tracker, cfg, { socketDropped = false, manualUntrust = fa
   const rc = runningCount(remaining, decks);
   const seated = tracker.mySeat != null;
 
-  // timeRemainingMs is a snapshot from arrival, so subtract elapsed wall time.
   let bettingMsLeft = null;
   if (tracker.phase === 'Betting' && tracker.timeRemainingMs != null && tracker.phaseAt != null) {
     bettingMsLeft = Math.max(0, tracker.timeRemainingMs - (now - tracker.phaseAt));
@@ -185,8 +178,6 @@ export function advise(tracker, cfg, { socketDropped = false, manualUntrust = fa
   const cardsBeforeCut = Math.max(0, cfg.expectedCutCard - dealt);
   const shoeNearlyDone = cardsBeforeCut < cfg.minCardsToSit;
 
-  // A warning only: this round is still dealt off the counted stub, so the edge
-  // is real. Everything after the reshuffle is not.
   const shoeSpent = shoe.cutSeenAtCard != null;
 
   let action;
@@ -217,16 +208,13 @@ export function advise(tracker, cfg, { socketDropped = false, manualUntrust = fa
     ? betUnitsFor(adv, cfg) : 0;
   const betFeed = Math.min(betUnits * cfg.minBet, cfg.maxBet);
 
-  // What to bet if you play anyway. Never zero.
   const betIfPlaying = Math.max(1, betUnitsFor(adv, cfg));
   const betIfPlayingFeed = Math.min(betIfPlaying * cfg.minBet, cfg.maxBet);
 
-  // "**" parses to null and is ignored.
   const upRaw = tracker.lastDealerCards.find((c) => parseCard(c));
   const upcard = upRaw ? parseCard(upRaw).rank : null;
   const dealer = dealerView(remaining, upcard, dealt);
 
-  // Exact ten-density of what remains. At 2:1, profitable above one third.
   const ins = insuranceEdge(remaining);
   const insurance = upcard === 'A'
     ? { ...ins, offered: true }
@@ -243,17 +231,10 @@ export function advise(tracker, cfg, { socketDropped = false, manualUntrust = fa
         splitsTaken: hand.splitsTaken,
       });
 
-  // The best play for EVERY seat holding cards, so the felt can label each hand
-  // rather than only whoever is on the clock. Your own seat is skipped — its
-  // advice is `play` above.
-  //
-  // Cheap despite the seat count: play.js caches on (hand, upcard, exact shoe),
-  // so a seat is recomputed only when a card actually moves.
   const table = tablePicture(tracker);
   if (upcard && cfg.rules) {
     for (const st of table.seats) {
       if (!st.occupied || st.mine) continue;
-      // The hand being played, or the first if the seat is not acting.
       const cards = (st.hands[st.activeHand ?? 0] || []).filter((c) => parseCard(c));
       if (cards.length < 2) continue;
       const ranks = cards.map((c) => parseCard(c).rank);
@@ -262,21 +243,16 @@ export function advise(tracker, cfg, { socketDropped = false, manualUntrust = fa
         dealerUpcard: upcard,
         remaining,
         rules: { ...cfg.rules, decks },
-        // Same derivation ourHand() uses, so a seat that has split is not
-        // offered a double it cannot take.
         splitsTaken: st.hands.length - 1,
       });
     }
   }
 
-  // Off while seated — the engine belongs to your own hand then. Same rule as
-  // grades.js.
   const acting = seated ? null : actingHand(tracker);
   const onClock = (acting && upcard && cfg.rules)
     ? {
         seat: acting.seat,
         name: tracker.seatNames?.[acting.seat] || null,
-        // Records which hand the advice is for. gradetest.js checks it.
         cards: acting.cards,
         handIndex: acting.splitsTaken ? acting.index : null,
         advice: handTotal(acting.ranks) > 21 ? BUSTED : playAdvice({
@@ -297,16 +273,15 @@ export function advise(tracker, cfg, { socketDropped = false, manualUntrust = fa
     trusted: trust.trusted,
     trustReason: trust.reason,
 
-    advantage: adv,          // true worth of what is left in the shoe
-    shoeSpent,               // cut card is out: this is the shoe's last round
-    sitAdvantage: cfg.sitAdvantage,   // the bar, for the dashboard to name
-    trueCount: tc,                      // Hi-Lo tagged; display only
+    advantage: adv,
+    shoeSpent,
+    sitAdvantage: cfg.sitAdvantage,
+    trueCount: tc,
     runningCount: rc,
-    betUnits,                           // what you act on: N x table minimum
+    betUnits,
     betFeed,
     betDisplay: betFeed / cfg.displayDivisor,
 
-    // What to bet if you are playing anyway. Never zero.
     betIfPlaying,
     betIfPlayingDisplay: betIfPlayingFeed / cfg.displayDivisor,
 
@@ -325,7 +300,7 @@ export function advise(tracker, cfg, { socketDropped = false, manualUntrust = fa
     table,
 
     play,
-    onClock,                            // spectating only
+    onClock,
 
     dealerUpcard: upcard,
     dealerBust: dealer ? dealer.bust : null,

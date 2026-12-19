@@ -1,23 +1,11 @@
-// Exact EV of Twin Shot (pair) and Three Up (21+3). Advisory only, and not
-// wired into the dashboard.
-//
-// Normally uncountable: both are decided by suit-and-rank structure, and a
-// running count says nothing about suits. But codeCounts tracks all 52 exact
-// card codes, so the true EV of the next hand can be enumerated over every 2-
-// and 3-card combination the shoe can still produce.
-//
-// PAYTABLE derived from settled results in the captures, not assumed.
-
 export const SUITS = ['S', 'H', 'D', 'C'];
 export const RED = new Set(['H', 'D']);
-// Ace is deliberately at BOTH ends: A-K-Q and A-2-3 are both straights under
-// the poker ranking these bets use.
 export const RANK_ORDER = ['A', '2', '3', '4', '5', '6', '7', '8', '9', 'T', 'J', 'Q', 'K'];
 
 export const PAY_PAIR = {
-  PerfectPair: 25,     // identical rank and suit
-  ColoredPair: 12,     // same rank, same colour, different suit
-  MixedPair: 6,        // same rank, different colour
+  PerfectPair: 25,
+  ColoredPair: 12,
+  MixedPair: 6,
 };
 
 export const PAY_213 = {
@@ -37,7 +25,10 @@ export const CODES = (() => {
 const rankOf = (code) => code.slice(0, -1);
 const suitOf = (code) => code.slice(-1);
 
-// One copy of each code per deck, so `decks` copies of e.g. "TH".
+/**
+ * Subtract dealt card codes from the configured decks to return suit-specific counts for side
+ * bets.
+ */
 export function remainingCodes(shoe, decks) {
   const out = {};
   for (const c of CODES) out[c] = decks - (shoe.codeCounts[c] || 0);
@@ -47,9 +38,10 @@ export function remainingCodes(shoe, decks) {
 const choose2 = (n) => (n * (n - 1)) / 2;
 const choose3 = (n) => (n * (n - 1) * (n - 2)) / 6;
 
-// ---------------------------------------------------------------- pair ----
-
-// Twin Shot: the player's own two initial cards.
+/**
+ * Return pair probabilities and expected payout from the remaining card codes for the side-bet
+ * panel.
+ */
 export function pairEV(remaining) {
   let total = 0;
   const counts = CODES.map((c) => remaining[c] || 0);
@@ -61,8 +53,6 @@ export function pairEV(remaining) {
 
   for (let i = 0; i < 52; i++) {
     if (!counts[i]) continue;
-    // Two copies of the exact same card: only possible in a multi-deck shoe,
-    // and the whole reason Perfect Pair pays what it does.
     hit.PerfectPair += choose2(counts[i]);
 
     for (let j = i + 1; j < 52; j++) {
@@ -83,18 +73,15 @@ export function pairEV(remaining) {
     win += p[k];
     ev += p[k] * PAY_PAIR[k];
   }
-  ev -= (1 - win);          // the stake is lost on everything else
+  ev -= (1 - win);
   return { ev, total, p };
 }
 
-// ----------------------------------------------------------------- 21+3 ----
-
-// Three consecutive ranks, in any order, ace high or low.
+/** Check whether three ranks form a straight, including ace-high runs, for 21+3 scoring. */
 function isStraight(r1, r2, r3) {
   const idx = [r1, r2, r3].map((r) => RANK_ORDER.indexOf(r)).sort((a, b) => a - b);
   if (idx[0] === idx[1] || idx[1] === idx[2]) return false;
   if (idx[1] === idx[0] + 1 && idx[2] === idx[1] + 1) return true;
-  // Ace high: A(0) with Q(11) and K(12).
   return idx[0] === 0 && idx[1] === 11 && idx[2] === 12;
 }
 
@@ -110,8 +97,7 @@ function classify213(c1, c2, c3) {
   return null;
 }
 
-// Three Up: two initial cards plus the dealer's upcard, over every unordered
-// 3-card combination left (~24k).
+/** Return 21+3 outcome probabilities and expected payout from the remaining suited cards. */
 export function threeUpEV(remaining) {
   const counts = CODES.map((c) => remaining[c] || 0);
   let total = 0;
@@ -130,8 +116,6 @@ export function threeUpEV(remaining) {
         const cls = classify213(CODES[i], CODES[j], CODES[k]);
         if (!cls) continue;
 
-        // Multiplicity depends on how many of the three slots hold the same
-        // code: drawing two "TH"s is C(n,2), not n^2.
         let n;
         if (i === j && j === k) n = choose3(counts[i]);
         else if (i === j) n = choose2(counts[i]) * counts[k];
