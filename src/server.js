@@ -5,7 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { dashboard } from './util/dashboard.js';
 import { Tracker } from './feed/tracker.js';
 import { advise } from './advice/advisor.js';
 import { shutdownPlay, evaluatePosition } from './engine/play.js';
@@ -17,7 +17,6 @@ import { sideBySide } from './util/screen.js';
 import { SchemaRecorder } from './feed/schema.js';
 import config from './config.js';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(name);
 const valueOf = (name, fallback) => {
@@ -236,14 +235,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (url === '/' || url === '/index.html') {
-    const html = fs.readFileSync(path.join(HERE, '..', 'ui', 'index.html'));
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(html);
-    return;
-  }
-
-  res.writeHead(404); res.end('not found');
+  return dashboard(res, url);
 });
 
 server.on('error', (e) => {

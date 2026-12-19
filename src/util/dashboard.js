@@ -1,0 +1,19 @@
+import fs from 'node:fs';
+import { fromRoot } from './paths.js';
+
+const types = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
+
+/**
+ * Use the dashboard mode and URL to serve an allowed asset or respond with a missing-file
+ * status.
+ */
+export function dashboard(res, url) {
+  let file;
+  if (url === '/' || url === '/index.html') file = 'index.html';
+  else if (url === '/play.js' || url === '/play.css') file = url.slice(1);
+  else return res.writeHead(404).end('not found');
+
+  const type = types[file.split('.').pop()];
+  res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(fs.readFileSync(fromRoot('ui', file)));
+}
