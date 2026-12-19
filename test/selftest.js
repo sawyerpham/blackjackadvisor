@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// A casino-shaped feed over a known shoe, so the dedup logic can be checked
-// against ground truth. Run: node test/selftest.js
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -69,7 +67,6 @@ function playShoe(shoeNo, emitChange) {
            playerHands: partial });
     now += 300;
 
-    // Cumulative arrays, the shape the real feed uses.
     const snapAll = () => {
       const snap = {};
       for (const t of SEATS) {
@@ -86,17 +83,13 @@ function playShoe(shoeNo, emitChange) {
 
     emit(800);
 
-    // Hand 0 shrinks and a new hand takes the card that left it, dealing no
-    // new card — the rearrangement that defeats positional dedup:
-    //
-    //   [AC AD] -> [AC][AD] -> [AC 6H][AD] -> [AC 6H][AD 2C]
     for (const s of SEATS) {
       if (hands[s].length !== 1 || hands[s][0].length !== 2) continue;
       if (rnd() >= 0.2 || p >= shoe.length - 2) continue;
       splitsEmitted += 1;
-      hands[s].push([hands[s][0].pop()]);   // hand 0 shrinks, hand 1 takes the card
+      hands[s].push([hands[s][0].pop()]);
       emit(300);
-      for (const h of hands[s]) {           // each split hand draws one
+      for (const h of hands[s]) {
         h.push(shoe[p]); count(shoe[p]); p++;
         emit(300);
       }
@@ -135,7 +128,6 @@ const fixture = path.join(os.tmpdir(), 'selftest.ndjson');
 fs.writeFileSync(fixture, lines.join('\n') + '\n');
 console.log(`fixture written to ${fixture}\n`);
 
-// --- replay through the tracker and compare to ground truth -----------------
 const tracker = new Tracker();
 for (const line of lines) {
   const rec = JSON.parse(line);
@@ -157,14 +149,10 @@ console.log(`warnings       : ${tracker.warnings.length}`);
 
 let ok = got.total === truth.total;
 
-// Without splits the fixture passes trivially, leaving the exact bug this
-// exists to catch untested.
 if (splitsEmitted === 0) {
   ok = false;
   console.log('  FIXTURE BROKEN: no splits were emitted, split path untested');
 }
-// A warning means a card changed identity somewhere we thought was settled,
-// which multiset dedup gives no legitimate reason to do.
 if (tracker.warnings.length > 0) {
   ok = false;
   console.log(`  UNEXPECTED WARNINGS (${tracker.warnings.length}):`);

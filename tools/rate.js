@@ -1,14 +1,4 @@
 #!/usr/bin/env node
-// How often does the shoe actually go positive?
-//
-//   node tools/rate.js data/feed-*.ndjson
-//
-// The selective-play case rests on this. The edge is settled at +0.664%; how
-// often a good shoe turns up is not. Simulation says 11-16% of decisions clear
-// the sit threshold, the first four real shoes said 2%.
-//
-// Rounds inside one shoe share a deck and are strongly correlated, so the
-// effective sample size is the number of SHOES. Aggregated per shoe throughout.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,14 +19,11 @@ const pct = (x) => `${(x * 100).toFixed(1)}%`;
 const pc2 = (x) => `${(x * 100).toFixed(2)}%`;
 const h = (s) => console.log(`\n${s}\n${'-'.repeat(s.length)}`);
 
-// ---------------------------------------------------------------- collect ---
-
-const shoes = new Map();     // shoeKey -> {decisions:[], rounds}
+const shoes = new Map();
 const allResults = [];
 let filesRead = 0;
 
 for (const file of files) {
-  // Each capture is its own continuous session; a shoe cannot span files.
   const tracker = new Tracker();
   let lastRound = null;
   const tag = path.basename(file);
@@ -54,8 +41,6 @@ for (const file of files) {
     for (const m of Array.isArray(msg) ? msg : [msg]) {
       tracker.handle(m, rec.t);
 
-      // Once per round, when betting opens: the moment you decide whether
-      // to sit. Clean shoes only — anything else is unknown composition.
       if (m && m._t === 'bj.Game' && m.phase === 'Betting' && m.gameId !== lastRound) {
         lastRound = m.gameId;
         if (!tracker.shoe.startedClean) continue;
@@ -83,8 +68,6 @@ if (!decisions.length) {
   process.exit(0);
 }
 
-// ----------------------------------------------------------------- report ---
-
 console.log('\n=== Sit-opportunity rate ===');
 console.log(`files                       : ${filesRead}`);
 console.log(`shoes seen from a reshuffle : ${perShoe.length}`);
@@ -95,8 +78,6 @@ const clears = (d, t) => d.adv >= t;
 
 function rateStats(threshold) {
   const overall = decisions.filter((d) => clears(d, threshold)).length / decisions.length;
-  // Mean and standard error ACROSS SHOES — the honest error bar, treating
-  // each shoe as one observation.
   const rates = perShoe.map((s) => s.decisions.filter((d) => clears(d, threshold)).length / s.decisions.length);
   const mean = rates.reduce((a, b) => a + b, 0) / rates.length;
   const varr = rates.length > 1
@@ -130,16 +111,15 @@ for (const s of perShoe) {
               ` ${String(sit).padStart(5)} ${String(pos).padStart(4)}    ${pc2(best).padStart(8)}`);
 }
 
-// ------------------------------------------------------------- what it means
 h('What this implies');
 const s = rateStats(SIT);
 const playRate = s.mean;
 const played = decisions.filter((d) => clears(d, SIT));
 const meanEdgeWhenPlaying = played.length
   ? played.reduce((a, d) => a + d.adv, 0) / played.length : 0;
-const roundsPerHour = 75;                        // measured short-handed
+const roundsPerHour = 75;
 const handsPerHour = roundsPerHour * playRate;
-const unitsPerHour = handsPerHour * meanEdgeWhenPlaying * 4;  // ~4u average bet when in
+const unitsPerHour = handsPerHour * meanEdgeWhenPlaying * 4;
 console.log(`  you would play ${pct(playRate)} of rounds  =  ${handsPerHour.toFixed(1)} hands/hour at 75 rounds/hr`);
 if (played.length) {
   console.log(`  mean edge when playing      : ${pc2(meanEdgeWhenPlaying)}`);
@@ -159,7 +139,6 @@ if (perShoe.length < 20) {
   console.log(`  against the 11-16% prediction.`);
 }
 
-// --------------------------------------------------------- realized results
 if (allResults.length) {
   h('Realized results visible in the feed (all seats, not just yours)');
   const byBet = {};

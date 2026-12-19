@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-// Starts Edge with a CDP debugging port. cdp fallback only.
-//
-//   npm run edge
-//
-// Node, not .cmd: PowerShell needs a leading `.\` to run a script from the
-// current directory and cmd skips it entirely under
-// NoDefaultCurrentDirectoryInExePath, so the bare name failed in both.
-//
-// DEDICATED PROFILE, NOT YOURS. Since Chromium 136 the browser silently drops
-// --remote-debugging-port whenever the default user data directory is in play —
-// no warning, nothing ever listens, and the only symptom is attach.js failing
-// later with "no browser is listening". Our own --user-data-dir re-enables the
-// port, and means this does not care what other Edge windows are open.
 
 import fs from 'node:fs';
 import http from 'node:http';
@@ -28,8 +15,6 @@ if (!URL_TO_OPEN) {
   process.exit(1);
 }
 const PORT = Number(process.env.CDP_PORT || 9222);
-// Not ./.profile, which launch mode owns: two browsers must never share one
-// user data dir, and both modes can be running at once.
 const PROFILE_DIR = process.env.EDGE_PROFILE_DIR || fromRoot('.edge-profile');
 
 const CANDIDATES = [
@@ -37,8 +22,10 @@ const CANDIDATES = [
   'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
 ];
 
-// Ask the browser itself rather than testing the TCP port: one that connects
-// but never answers /json/version is the exact failure we are here to catch.
+/**
+ * Query the configured browser port within the timeout to check readiness before attaching to
+ * Edge.
+ */
 function cdpVersion(timeoutMs = 1000) {
   return new Promise((resolve) => {
     const req = http.get(
@@ -60,7 +47,6 @@ function cdpVersion(timeoutMs = 1000) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-  // Already up, from an earlier run or a browser started by hand.
   const existing = await cdpVersion();
   if (existing) {
     console.log(`CDP is already listening on port ${PORT} (${existing.Browser}).`);
@@ -79,11 +65,8 @@ async function main() {
   }
 
   const firstRun = !fs.existsSync(PROFILE_DIR);
-  // Left half of the chosen screen; the dashboard window takes the right.
   const place = sideBySide(config.windowMonitor);
 
-  // Detached, so Edge outlives this process and closing the terminal does not
-  // take the browser down mid-session.
   const child = spawn(
     edge,
     [
@@ -91,9 +74,6 @@ async function main() {
       `--user-data-dir=${PROFILE_DIR}`,
       '--no-first-run',
       '--no-default-browser-check',
-      // The dashboard shares this browser, so the table page spends time in
-      // the background. The three flags Playwright passes in launch mode;
-      // without them Chromium throttles the hidden tab's timers and its feed.
       '--disable-background-timer-throttling',
       '--disable-backgrounding-occluded-windows',
       '--disable-renderer-backgrounding',
@@ -111,9 +91,6 @@ async function main() {
   });
   child.unref();
 
-  // Not a word until the browser actually answers on the port. Reporting
-  // success the instant spawn returned was true of the process and false of the
-  // port, and sent you off to debug capture.js for a fault that was here.
   const deadline = Date.now() + 30_000;
   let version = null;
   while (Date.now() < deadline) {

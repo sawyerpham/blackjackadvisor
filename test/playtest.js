@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// The gate for playing advice. MUST print PASS. Run after re-copying the
-// engine from upstream.
-//
-//   1. Off the top of a full 8-deck S17 shoe, composition-dependent play must
-//      reproduce the published chart exactly — no count justifies a deviation.
-//   2. Its dealer model must agree with dealer.js. Two independent
-//      implementations landing on one number beats either agreeing with itself.
 
 import { evaluate, availableActions, freshShoe, rankIndex } from '../vendor/blackjack-engine.ts';
 import { rulesForUpcard, rulesForSplit, rulesForPosition } from '../src/engine/play.js';
@@ -21,8 +14,6 @@ function decide(player, up) {
   return evaluate(player, up, shoe, RULES);
 }
 
-// Published 8-deck S17 basic strategy for the rules in config.js. The pair
-// lines are the ones that depend on those rules — re-check them if they change.
 const CHART = [
   [['T', '6'], 'T', 'hit', '16 v 10'],
   [['T', '6'], '7', 'hit', '16 v 7'],
@@ -48,21 +39,15 @@ const CHART = [
   [['5', '5'], '5', 'double', '5,5 v 5 (never split)'],
   [['7', '7'], 'T', 'hit', '7,7 v 10'],
 
-  // These three split under DAS and do NOT here: the canary for someone
-  // flipping doubleAfterSplit without meaning to.
   [['4', '4'], '5', 'hit', '4,4 v 5 (no DAS)'],
   [['2', '2'], '2', 'hit', '2,2 v 2 (no DAS)'],
   [['6', '6'], '2', 'hit', '6,6 v 2 (no DAS)'],
   [['2', '2'], '5', 'split', '2,2 v 5 (splits even without DAS)'],
   [['6', '6'], '4', 'split', '6,6 v 4 (splits even without DAS)'],
 
-  // Equal VALUE, not equal rank, so a mixed ten pair is a legal split. It must
-  // be priced as one and then rejected on merit — a different thing from not
-  // being offered.
   [['K', 'Q'], '6', 'stand', 'K,Q v 6 (value-split offered, declined)'],
 ];
 
-// 13 ranks vs the engine's 10 buckets: T/J/Q/K collapse to '10'.
 const toEngine = (r) => (['T', 'J', 'Q', 'K'].includes(r) ? '10' : r);
 
 let failures = 0;
@@ -87,8 +72,6 @@ for (const up of ['2', '3', '4', '5', '6', '7', '8', '9', 'T', 'A']) {
   remaining['6'] -= 1;
   remaining[up] -= 1;
 
-  // Hard 16 standing: all the value is in the dealer distribution, so a
-  // disagreement between the two engines shows up undiluted.
   const mine = evStand(dealerOutcomes(remaining, [up]), 16);
   const theirs = decide(['10', '6'], toEngine(up)).ev.stand;
   const diff = Math.abs(mine - theirs);
@@ -98,12 +81,6 @@ for (const up of ['2', '3', '4', '5', '6', '7', '8', '9', 'T', 'A']) {
 
 console.log('\n=== split aces ===\n');
 
-// Aces split once and never again, each half taking one card.
-//
-// availableActions() gates a split on the count alone and never reads
-// allowResplitAces, so at maxSplits 1 the count is what blocks it. Raise
-// maxSplits without fixing that upstream and ace resplits reappear silently —
-// which is why the third check pins the config value, not the flag.
 const aceCheck = (name, ok, detail) => {
   if (!ok) failures += 1;
   console.log(`  ${ok ? 'ok  ' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`);
@@ -126,13 +103,6 @@ aceCheck('split aces take exactly one card, and it is priced',
 
 console.log('\n=== peek on the ace, not on the ten ===\n');
 
-// The chart above is a peek game and the engine is checked against it with
-// peeking on. This table checks the hole card on an ace and not on a ten, so
-// play.js narrows the engine's single flag per upcard. These pin that narrowing
-// and the three decisions it moves.
-//
-// Confirmed in the captures: 17 dealer naturals on a ten upcard, two with a
-// player double settled Lost beside the main bet.
 const peekCheck = (name, ok, detail) => {
   if (!ok) failures += 1;
   console.log(`  ${ok ? 'ok  ' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`);
@@ -149,8 +119,6 @@ peekCheck('and every other upcard is unaffected either way',
     return on.best === off.best;
   }));
 
-// Against an unchecked ten the extra stake is live, which takes double and
-// split off exactly these three hands.
 const asPlayed = (cards, up) => {
   const s = freshShoe(8);
   for (const r of [...cards, up]) s[rankIndex(r)] -= 1;
@@ -167,13 +135,6 @@ for (const [cards, up, want, label] of [
   peekCheck(label, got.best === want, `${got.best} ${(got.ev[got.best] ?? 0).toFixed(4)}`);
 }
 
-// ---- no double after split ------------------------------------------------
-// The engine gates `double` on allowDoubleDown alone and never reads
-// doubleAfterSplit, so a post-split hand handed straight to evaluate() was
-// offered a double this table does not allow — seen live as a split 11 advised
-// DOUBLE. rulesForSplit() narrows the flag in play.js, because vendor/ must stay
-// identical to upstream. The engine is RIGHT inside evSplit, so the decision to
-// split was never wrong; only the advice on the hand you were left holding.
 console.log('');
 console.log('=== no double after split ===');
 console.log('');
@@ -187,8 +148,6 @@ peekCheck('the upcard peek narrowing still composes',
   rulesForPosition(RULES, 'A', 1).dealerPeeks === true &&
   rulesForPosition(RULES, '10', 1).dealerPeeks === false);
 
-// The reported hand, plus the rest of the range double would have taken. Each
-// must lose the action outright, not merely rank it lower.
 for (const [cards, up, want, label] of [
   [['2', '9'], '6', 'hit',   'post-split 11 v 6 hits, it does not double'],
   [['2', '9'], '9', 'hit',   'post-split 11 v 9 hits'],
@@ -202,7 +161,6 @@ for (const [cards, up, want, label] of [
   const got = evaluate(cards, up, shoe, rulesForPosition(RULES, up, 1), 1);
   peekCheck(label, got.best === want && !('double' in got.ev),
     `${got.best} ${(got.ev[got.best] ?? 0).toFixed(4)}${'double' in got.ev ? ' — DOUBLE STILL OFFERED' : ''}`);
-  // The same cards unsplit must be unaffected, or the narrowing leaked.
   const un = evaluate(cards, up, shoe, rulesForPosition(RULES, up, 0), 0);
   const ref = evaluate(cards, up, shoe, rulesForUpcard(RULES, up), 0);
   peekCheck(`  ...and unsplit ${cards.join('+')} v ${up} is untouched`, un.best === ref.best, ref.best);
@@ -211,8 +169,6 @@ for (const [cards, up, want, label] of [
 peekCheck('availableActions agrees with the narrowed rules',
   !availableActions(['2', '9'], rulesForPosition(RULES, '6', 1), 1).includes('double'));
 
-// Summation order differs between the two, so 1e-9 is noise. Anything larger is
-// a real disagreement about the game.
 const TOL = 1e-9;
 if (worst > TOL) failures += 1;
 

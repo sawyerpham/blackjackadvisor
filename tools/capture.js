@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// Logs every table websocket frame to NDJSON and stops once it has seen enough
-// complete shoes to measure. The CLI around attach.js: disk log, HUD, summary,
-// auto-stop.
-//
-//   node tools/capture.js                      attach to your own Edge (npm run edge first)
-//   ATTACH=launch node tools/capture.js        launch a dedicated browser instead
-//   node tools/capture.js --overnight          run until Ctrl+C, heartbeat lines
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,28 +19,20 @@ let parsed = 0;
 let sockets = 0;
 let completeShoes = 0;
 
-// Only a shoe watched reshuffle-to-reshuffle is measurable, so the auto-stop
-// counts those rather than elapsed time; 0 disables it. --overnight prints
-// timestamped lines instead of the \r status bar, which smears a redirected log.
 const OVERNIGHT = process.argv.includes('--overnight');
 const STOP_AFTER = OVERNIGHT ? 0 : Number(process.env.STOP_AFTER_SHOES ?? 2);
 const INTERACTIVE = process.stdout.isTTY && !OVERNIGHT;
-const HEARTBEAT_MS = Number(process.env.HEARTBEAT_MS || 300_000);   // 5 min
+const HEARTBEAT_MS = Number(process.env.HEARTBEAT_MS || 300_000);
 
 const startedAt = Date.now();
 let socketDrops = 0;
 
-// Two failure modes, kept distinct. An idle table still sends pings and seat
-// updates, so "no cards" is normal at 6am and only worth a note; "no frames at
-// all" means the connection is dead and the rest of the night is wasted.
 let lastFrameAt = Date.now();
 let lastCardAt = Date.now();
-const DEAD_MS = Number(process.env.DEAD_MS || 180_000);      // 3 min, no frames
-const IDLE_MS = Number(process.env.IDLE_MS || 1_200_000);    // 20 min, no cards
+const DEAD_MS = Number(process.env.DEAD_MS || 180_000);
+const IDLE_MS = Number(process.env.IDLE_MS || 1_200_000);
 let warnedDead = false;
 
-// Whether the feed differs when you actually play is an open question, so every
-// message shape is recorded tagged by seated-or-spectating, and diffed.
 const schema = new SchemaRecorder();
 let seated = false;
 let seatedRounds = 0;
@@ -92,8 +77,10 @@ function hud() {
   process.stdout.write('\r' + line.padEnd(140).slice(0, 140));
 }
 
-// One durable line every few minutes: if something dies at 4am this is the only
-// record of when.
+/**
+ * Print the current shoe, file size and feed activity so unattended captures have a progress
+ * record.
+ */
 function heartbeat() {
   const shoe = tracker.shoe;
   const mb = (fs.statSync(outPath).size / 1e6).toFixed(1);
@@ -112,7 +99,10 @@ function heartbeat() {
   );
 }
 
-// More often than the heartbeat, so a dead feed is announced promptly.
+/**
+ * Compare the last frame time with the timeout and report transitions between silent and
+ * active capture.
+ */
 function healthCheck() {
   const noFrames = Date.now() - lastFrameAt;
   if (noFrames > DEAD_MS && !warnedDead) {
@@ -136,7 +126,7 @@ const feedOptions = {
     out.write(JSON.stringify({
       t: Date.now(),
       d: direction,
-      u: url,                       // already redacted by attach.js
+      u: url,
       p: typeof payload === 'string' ? payload : '<binary>',
     }) + '\n');
   },
@@ -144,8 +134,6 @@ const feedOptions = {
     parsed += 1;
     tracker.handle(msg, ts);
 
-    // After the tracker, so the bj.Seats message that seats you counts as
-    // seated.
     const seatedNow = tracker.mySeat != null;
     if (seatedNow !== seated) {
       seated = seatedNow;
@@ -154,7 +142,6 @@ const feedOptions = {
         `\n${clock()}  ${seated ? `SEATED at ${tracker.mySeat} — recording seated-only fields`
                                 : 'left the seat — back to spectating'}\n`
       );
-      // A marker in the raw log so a later replay can find the transition.
       out.write(JSON.stringify({ t: Date.now(), d: 'mark', seated, seat: tracker.mySeat }) + '\n');
     }
     schema.record(msg, seated);
@@ -174,10 +161,8 @@ let feed;
 try {
   feed = await attachFeed(feedOptions);
 } catch (e) {
-  // Almost always "Edge isn't listening on the debug port", which attach.js
-  // phrases usefully. Anything else is surfaced as-is rather than as a stack.
   console.error(`\n${e.message}\n`);
-  try { fs.unlinkSync(outPath); } catch { /* nothing written yet */ }
+  try { fs.unlinkSync(outPath); } catch {}
   process.exit(1);
 }
 
@@ -201,8 +186,6 @@ if (!INTERACTIVE) heartbeat();
 
 let shuttingDown = false;
 async function shutdown() {
-  // Reachable from SIGINT, the auto-stop, and context close — which fires as a
-  // consequence of the first two.
   if (shuttingDown) return;
   shuttingDown = true;
   if (timer) clearInterval(timer);

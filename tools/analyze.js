@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Captured NDJSON -> penetration, plus supporting detail.
-//
-//   node tools/analyze.js data/feed-*.ndjson
 
 import fs from 'node:fs';
 import readline from 'node:readline';
@@ -19,10 +16,6 @@ if (!files.length) {
 const schema = new SchemaRecorder();
 let lines = 0, jsonMsgs = 0;
 
-// ONE TRACKER PER FILE. Each capture is its own process run, so there is always
-// a gap between files and a shoe cannot span them. One tracker over several
-// files splices the end of one session onto the start of the next and invents
-// shoes that were never dealt.
 const trackers = [];
 
 for (const file of files) {
@@ -37,7 +30,6 @@ for (const file of files) {
     lines += 1;
     let rec;
     try { rec = JSON.parse(line); } catch { continue; }
-    // Markers written by capture.js when you sit down or stand up.
     if (rec.d === 'mark') { seated = !!rec.seated; continue; }
     if (rec.d !== 'recv' || typeof rec.p !== 'string') continue;
     let msg;
@@ -45,7 +37,6 @@ for (const file of files) {
     jsonMsgs += 1;
     for (const m of Array.isArray(msg) ? msg : [msg]) {
       tracker.handle(m, rec.t);
-      // Captures recorded before markers existed have none.
       schema.record(m, seated || tracker.mySeat != null);
     }
   }
@@ -53,7 +44,6 @@ for (const file of files) {
   trackers.push(tracker);
 }
 
-// Merged view across sessions.
 const tracker = {
   msgTypes: new Map(),
   phases: new Set(),
@@ -88,7 +78,6 @@ for (const [t, n] of [...tracker.msgTypes].sort((a, b) => b[1] - a[1])) {
 h('Phases observed');
 console.log('  ' + ([...tracker.phases].join(', ') || '(none)'));
 
-// ---------------------------------------------------------------- penetration
 h('PENETRATION  <-- this is the number that matters');
 
 if (!complete.length) {
@@ -103,7 +92,6 @@ if (!complete.length) {
       `(open:${s.startedClean ? 'seen' : 'missed'} close:${s.endedClean ? 'seen' : 'missed'})`);
   }
 } else {
-  // Must satisfy both bounds; take the tightest plausible standard size.
   const floor = Math.max(...complete.map(deckFloorFromTotal));
   const lower = Math.max(...complete.map(deckLowerBound));
   const need = Math.max(floor, lower);
@@ -115,14 +103,6 @@ if (!complete.length) {
   console.log(`               at least ${lower} from repeat count of a single card code`);
   console.log(`  shoe size  : ${decks * 52} cards\n`);
 
-  // "Complete" only means both reshuffle edges were seen — a dealer change or
-  // table reset closes a shoe after a handful of cards and still reports a cut
-  // position. One 22-card and one 4-card shoe pulled the overnight mean from
-  // 52.6% to 49.9%.
-  //
-  // Excluded shoes are listed with their reason, never silently dropped:
-  // filtering shallow shoes out of a shallow-penetration measurement is how you
-  // fool yourself into continuing a dead project.
   const MIN_PEN = Number(process.env.MIN_SHOE_PEN || 0.25);
   const penOf = (s) => s.cards.length / (decks * 52);
   const scored = complete.filter((s) => penOf(s) >= MIN_PEN);
@@ -176,7 +156,6 @@ if (!complete.length) {
   }
 }
 
-// ------------------------------------------------------------ rank sanity
 h('Rank distribution across all captured cards');
 const totals = Object.fromEntries(RANKS.map((r) => [r, 0]));
 let grand = 0;
@@ -193,7 +172,6 @@ if (grand) {
   console.log('  (no cards captured)');
 }
 
-// ------------------------------------------------------------ table settings
 h('Table settings');
 const ts = tracker.tableSettings;
 if (!ts) {
@@ -228,7 +206,6 @@ if (!ts) {
   }
 }
 
-// ------------------------------------------------------------ round timing
 h('Round pacing');
 const durations = [];
 for (const s of all) {
@@ -250,26 +227,21 @@ if (durations.length) {
   console.log('  not enough data');
 }
 
-// ------------------------------------------------------------ warnings
 if (tracker.warnings.length) {
   h('Warnings (dedup anomalies — investigate these)');
   for (const w of tracker.warnings.slice(0, 20)) console.log('  ' + w);
   if (tracker.warnings.length > 20) console.log(`  ...and ${tracker.warnings.length - 20} more`);
 }
 
-// ------------------------------------------------------- seated vs watching
 h('Seated vs spectating');
 console.log(schema.report());
 
-// The cleanest read on the units question: compare against the balance the site
-// shows you.
 const balances = schema.toJSON().paths.find((p) => p.type === 'common.balance' && p.path === 'balance');
 if (balances && balances.samples.length) {
   console.log(`\n  common.balance values seen: ${balances.samples.join(', ')}`);
   console.log(`  If the site showed you 1/100th of that, amounts are in cents.`);
 }
 
-// ------------------------------------------------------------ open questions
 h('Still to verify manually');
 console.log(`  1. Does burnCard:true ever come with a card value? If not, every burn`);
 console.log(`     is an unknown removal and your penetration math drifts.`);
