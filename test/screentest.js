@@ -2,6 +2,37 @@ import assert from 'node:assert/strict';
 import { screenAdvice } from '../src/screen/route.js';
 import { shutdownPlay } from '../src/engine/play.js';
 
+import { decisionStatus, shoeStats, suggestProfile, summaryBatch, validShoe } from '../ui/profiles.js';
+
+const names = [{ match: 'Harbor' }, { match: 'Harbor classic' }, { match: '' }];
+assert.equal(suggestProfile(names, 'HARBOR blackjack'), names[0]);
+assert.equal(suggestProfile(names, 'Harbor Classic'), null);
+assert.equal(suggestProfile(names, 'Screen 1'), null);
+assert.equal(validShoe(417, 8), false);
+assert.equal(validShoe(3.1, 6), false);
+assert.deepEqual(shoeStats([]), { count: 0 });
+const summary = { shoes: [
+  { startedClean: false, endedClean: true, cards: 80 },
+  { startedClean: true, endedClean: true, cards: 208 },
+  { startedClean: true, endedClean: true, cards: 312 },
+  { startedClean: true, endedClean: false, cards: 52 },
+] };
+const batch = summaryBatch(summary, 8);
+assert.equal(batch.skipped, 2);
+assert.deepEqual(shoeStats([batch, { cards: [104], decks: 8 }]),
+  { count: 3, min: 0.25, max: 0.75, average: 0.5 });
+assert.throws(() => summaryBatch({ ...summary, socketDrops: 1 }, 8));
+assert.throws(() => summaryBatch({ ...summary, decks: 6 }, 8));
+assert.throws(() => summaryBatch({ shoes: [] }, 8));
+assert.throws(() => summaryBatch(summary, 4));
+const prompt = { controls: true, opening: true };
+assert.match(decisionStatus('early', prompt), /Early choice/);
+assert.match(decisionStatus('early', { ...prompt, opening: false }), /Preview/);
+assert.match(decisionStatus('early', { ...prompt, queued: true }), /unconfirmed/);
+assert.match(decisionStatus('sequential', prompt), /wait/);
+assert.match(decisionStatus('speed', prompt), /no fixed seat order/);
+assert.match(decisionStatus('unknown', prompt), /unconfirmed/);
+
 const base = {
   dealer: '6', cards: ['5', '6'], decks: 8, peek: 'ace', split: false,
   hitSoft17: false, doubleAfterSplit: false, lateSurrender: false,

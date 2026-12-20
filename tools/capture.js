@@ -2,6 +2,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import config from '../src/config.js';
 import { attachFeed } from '../src/feed/attach.js';
 import { Tracker, deckLowerBound } from '../src/feed/tracker.js';
 import { SchemaRecorder } from '../src/feed/schema.js';
@@ -47,7 +48,7 @@ const tracker = new Tracker({
   onShoeClose(shoe) {
     const usable = shoe.startedClean && shoe.endedClean;
     if (usable) completeShoes += 1;
-    const pen = usable ? ` pen ${(100 * shoe.cards.length / 416).toFixed(1)}%` : '';
+    const pen = usable ? ` pen ${(100 * shoe.cards.length / (52 * config.decks)).toFixed(1)}%` : '';
     process.stdout.write(
       `\n${clock()}  shoe #${shoe.index} closed — ${shoe.cards.length} cards over ` +
       `${shoe.rounds.length} rounds` +
@@ -197,10 +198,11 @@ async function shutdown() {
   const summary = {
     outPath,
     ranForMs: Date.now() - startedAt,
+    decks: config.decks,
     socketDrops,
     completeShoes: complete.length,
     meanPenetration: complete.length
-      ? Number((complete.reduce((a, s) => a + s.cards.length, 0) / complete.length / 416).toFixed(4))
+      ? Number((complete.reduce((a, s) => a + s.cards.length, 0) / complete.length / (52 * config.decks)).toFixed(4))
       : null,
     frames,
     parsedMessages: parsed,

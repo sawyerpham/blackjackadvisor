@@ -37,6 +37,7 @@ function replayFiles() {
 }
 
 let socketDropped = false;
+let socketDrops = 0;
 let manualUntrust = false;
 
 const tracker = new Tracker({
@@ -108,6 +109,8 @@ function finishRecording() {
   fs.writeFileSync(feedPath.replace(/\.ndjson$/, '.summary.json'), JSON.stringify({
     outPath: feedPath,
     frames,
+    decks: config.decks,
+    socketDrops,
     completeShoes: complete.length,
     meanPenetration: complete.length
       ? Number((complete.reduce((a, s) => a + s.cards.length, 0) / complete.length / (config.decks * 52)).toFixed(4))
@@ -357,6 +360,7 @@ if (REPLAY) {
         if (event === 'open') log(`websocket open: ${url}`);
         if (event === 'closed') {
           socketDropped = true;
+          socketDrops += 1;
           log(`websocket CLOSED — marking shoe untrusted: ${url}`);
         }
         if (event === 'ignored') log(`ignored: ${url}`);
