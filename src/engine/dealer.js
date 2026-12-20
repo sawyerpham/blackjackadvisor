@@ -35,7 +35,7 @@ const zero = () => ({ 17: 0, 18: 0, 19: 0, 20: 0, 21: 0, bust: 0 });
  * Return dealer finish probabilities from remaining ranks, visible cards and the soft-17 rule
  * for hand evaluation.
  */
-export function dealerOutcomes(remaining, dealerCards) {
+export function dealerOutcomes(remaining, dealerCards, hitSoft17 = HIT_SOFT_17) {
   const pool = valuePool(remaining);
   let left = 0;
   for (const v of VALUES) left += pool[v];
@@ -47,7 +47,7 @@ export function dealerOutcomes(remaining, dealerCards) {
   function recurse(hand, poolLeft) {
     const { total, soft } = handTotal(hand);
     if (total > 21) return { ...zero(), bust: 1 };
-    if (total >= 18 || (total === 17 && !(HIT_SOFT_17 && soft))) {
+    if (total >= 18 || (total === 17 && !(hitSoft17 && soft))) {
       const out = zero();
       out[total] = 1;
       return out;

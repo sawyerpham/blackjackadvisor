@@ -151,7 +151,7 @@ export function handTotal(ranks) {
   return total;
 }
 
-const BUSTED = { action: 'bust', ev: {}, isBlackjack: false, margin: 0, thinking: false };
+export const BUSTED = { action: 'bust', ev: {}, isBlackjack: false, margin: 0, thinking: false };
 
 /**
  * Combine tracker state, rules and connection health into the dashboard's counts, wagers and

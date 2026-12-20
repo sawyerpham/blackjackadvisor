@@ -11,7 +11,7 @@
     "overnight": "node tools/capture.js --overnight",
     "analyze": "node tools/analyze.js data/feed-*.ndjson",
     "rate": "node tools/rate.js data/feed-*.ndjson",
-    "test": "node test/selftest.js && node test/evtest.js && node test/dealertest.js && node test/playtest.js && node test/sidebettest.js && node test/gradetest.js",
+    "test": "node test/selftest.js && node test/evtest.js && node test/dealertest.js && node test/playtest.js && node test/sidebettest.js && node test/gradetest.js && node test/screentest.js",
     "postinstall": "playwright install msedge || true",
     "live": "node src/server.js --record"
   },
