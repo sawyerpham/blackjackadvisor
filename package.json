@@ -2,9 +2,10 @@
   "name": "blackjack-advisor",
   "version": "1.0.0",
   "type": "module",
-  "description": "Live blackjack shoe tracking and betting advice from a casino client's own websocket feed",
+  "description": "Blackjack hand advice from screen regions and shoe tracking from a websocket feed",
   "scripts": {
     "edge": "node tools/edge.js",
+    "screen": "node src/server.js --screen",
     "start": "node src/server.js",
     "replay": "node src/server.js --replay data/feed-*.ndjson --speed 20",
     "capture": "node tools/capture.js",

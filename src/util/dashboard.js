@@ -7,10 +7,11 @@ const types = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
  * Use the dashboard mode and URL to serve an allowed asset or respond with a missing-file
  * status.
  */
-export function dashboard(res, url) {
+export function dashboard(res, url, screen = false) {
   let file;
-  if (url === '/' || url === '/index.html') file = 'index.html';
+  if (url === '/' || url === '/index.html') file = screen ? 'screen.html' : 'index.html';
   else if (url === '/play.js' || url === '/play.css') file = url.slice(1);
+  else if (screen && ['/screen.js', '/recognize.js', '/profiles.js', '/profile-panel.js'].includes(url)) file = url.slice(1);
   else return res.writeHead(404).end('not found');
 
   const type = types[file.split('.').pop()];

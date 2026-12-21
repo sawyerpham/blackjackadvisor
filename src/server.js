@@ -16,6 +16,7 @@ import { existingFiles, readStream } from './util/files.js';
 import { sideBySide } from './util/screen.js';
 import { SchemaRecorder } from './feed/schema.js';
 import config from './config.js';
+import { screenRequest } from './screen/route.js';
 
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(name);
@@ -25,6 +26,8 @@ const valueOf = (name, fallback) => {
 };
 
 const REPLAY = flag('--replay');
+const SCREEN = flag('--screen') || (!REPLAY && !flag('--record') && !config.tableUrl);
+if (SCREEN && (REPLAY || flag('--record'))) throw new Error('Screen mode cannot record or replay a feed.');
 const SPEED = Number(valueOf('--speed', '20'));
 const RECORD = flag('--record');
 
@@ -58,7 +61,7 @@ const tracker = new Tracker({
 
 let sessionPath = null;
 let sessionOut = null;
-if (config.sessionLog && !REPLAY) {
+if (config.sessionLog && !REPLAY && !SCREEN) {
   fs.mkdirSync(config.logDir, { recursive: true });
   sessionPath = path.join(config.logDir, `session-${new Date().toISOString().replace(/[:.]/g, '-')}.ndjson`);
   sessionOut = fs.createWriteStream(sessionPath, { flags: 'a' });
@@ -217,6 +220,8 @@ function log(msg) {
 const server = http.createServer((req, res) => {
   const url = (req.url || '/').split('?')[0];
 
+  if (SCREEN) return screenRequest(req, res, url);
+
   if (url === '/events') {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -305,14 +310,21 @@ async function openDashboard(url, feed = null) {
   }
 }
 
-server.listen(config.port, () => {
-  log(`dashboard: http://localhost:${config.port}`);
+const host = SCREEN ? '127.0.0.1' : undefined;
+server.listen(config.port, host, () => {
+  const url = `http://${host || 'localhost'}:${config.port}`;
+  log(`dashboard: ${url}`);
+  if (SCREEN) {
+    log('mode: screen');
+    if (process.env.OPEN_DASHBOARD !== '0') openInDefaultBrowser(url);
+    return;
+  }
   if (REPLAY) openDashboard(`http://localhost:${config.port}`);
   log(`mode: ${REPLAY ? `replay x${SPEED}` : 'live'}${RECORD ? ' + recording' : ''}`);
   if (sessionPath) log(`session log: ${sessionPath}`);
 });
 
-setInterval(broadcast, 250);
+if (!SCREEN) setInterval(broadcast, 250);
 
 if (REPLAY) {
   const files = replayFiles();
@@ -349,7 +361,7 @@ if (REPLAY) {
     }
     log('replay finished — dashboard is showing the final state.');
   })();
-} else {
+} else if (!SCREEN) {
   const { attachFeed } = await import('./feed/attach.js');
   let feed;
   try {
