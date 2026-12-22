@@ -49,6 +49,43 @@ export function betUnitsFor(adv, cfg) {
   return Math.max(1, Math.min(cfg.betCap, units));
 }
 
+/**
+ * Use edge, cards dealt, seat state and trust to return an entry decision and stakes shared by
+ * feed and Auto.
+ */
+export function tableBet(adv, dealt, seated, trust, cfg) {
+  const cardsBeforeCut = Math.max(0, cfg.expectedCutCard - dealt);
+  const shoeNearlyDone = cardsBeforeCut < cfg.minCardsToSit;
+
+  let action;
+  let why;
+  if (!trust.trusted) {
+    action = seated ? ACTIONS.LEAVE : ACTIONS.WAIT;
+    why = trust.reason;
+  } else if (seated) {
+    if (adv < cfg.leaveAdvantage) {
+      action = ACTIONS.LEAVE;
+      why = `edge ${(adv * 100).toFixed(2)}% is below leave threshold`;
+    } else {
+      action = ACTIONS.STAY;
+      why = `edge ${(adv * 100).toFixed(2)}% still positive`;
+    }
+  } else if (shoeNearlyDone) {
+    action = ACTIONS.OUT;
+    why = `only ~${cardsBeforeCut} cards before the cut card`;
+  } else if (adv >= cfg.sitAdvantage) {
+    action = ACTIONS.SIT;
+    why = `edge ${(adv * 100).toFixed(2)}% — take a seat`;
+  } else {
+    action = ACTIONS.OUT;
+    why = `edge ${(adv * 100).toFixed(2)}% below sit threshold`;
+  }
+
+  const betUnits = (action === ACTIONS.SIT || action === ACTIONS.STAY)
+    ? betUnitsFor(adv, cfg) : 0;
+  return { action, why, betUnits, betIfPlaying: Math.max(1, betUnitsFor(adv, cfg)) };
+}
+
 export const SEATS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
 
 /** Map a main wager record to its outcome for seat coloring, returning null until settlement. */
@@ -175,40 +212,11 @@ export function advise(tracker, cfg, { socketDropped = false, manualUntrust = fa
     bettingMsLeft = Math.max(0, tracker.timeRemainingMs - (now - tracker.phaseAt));
   }
 
-  const cardsBeforeCut = Math.max(0, cfg.expectedCutCard - dealt);
-  const shoeNearlyDone = cardsBeforeCut < cfg.minCardsToSit;
-
   const shoeSpent = shoe.cutSeenAtCard != null;
 
-  let action;
-  let why;
-  if (!trust.trusted) {
-    action = seated ? ACTIONS.LEAVE : ACTIONS.WAIT;
-    why = trust.reason;
-  } else if (seated) {
-    if (adv < cfg.leaveAdvantage) {
-      action = ACTIONS.LEAVE;
-      why = `edge ${(adv * 100).toFixed(2)}% is below leave threshold`;
-    } else {
-      action = ACTIONS.STAY;
-      why = `edge ${(adv * 100).toFixed(2)}% still positive`;
-    }
-  } else if (shoeNearlyDone) {
-    action = ACTIONS.OUT;
-    why = `only ~${cardsBeforeCut} cards before the cut card`;
-  } else if (adv >= cfg.sitAdvantage) {
-    action = ACTIONS.SIT;
-    why = `edge ${(adv * 100).toFixed(2)}% — take a seat`;
-  } else {
-    action = ACTIONS.OUT;
-    why = `edge ${(adv * 100).toFixed(2)}% below sit threshold`;
-  }
-
-  const betUnits = (action === ACTIONS.SIT || action === ACTIONS.STAY)
-    ? betUnitsFor(adv, cfg) : 0;
+  const { action, why, betUnits, betIfPlaying } = tableBet(adv, dealt, seated, trust, cfg);
   const betFeed = Math.min(betUnits * cfg.minBet, cfg.maxBet);
 
-  const betIfPlaying = Math.max(1, betUnitsFor(adv, cfg));
   const betIfPlayingFeed = Math.min(betIfPlaying * cfg.minBet, cfg.maxBet);
 
   const upRaw = tracker.lastDealerCards.find((c) => parseCard(c));
