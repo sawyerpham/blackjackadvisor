@@ -14,7 +14,8 @@
     "rate": "node tools/rate.js data/feed-*.ndjson",
     "test": "node test/selftest.js && node test/evtest.js && node test/dealertest.js && node test/playtest.js && node test/sidebettest.js && node test/gradetest.js && node test/screentest.js",
     "postinstall": "playwright install msedge || true",
-    "live": "node src/server.js --record"
+    "live": "node src/server.js --record",
+    "test:screen": "node test/screenbrowser.js"
   },
   "dependencies": {
     "playwright": "^1.49.0"
