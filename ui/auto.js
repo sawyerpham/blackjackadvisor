@@ -290,12 +290,315 @@ function read() {
   return { hands, visible, numbers, key: JSON.stringify([hands, [...visible], stable]) };
 }
 
+function stop(reason, code) {
+  request = approved = null;
+  $('approve').hidden = true;
+  run++;
+  armed = false;
+  session = latest = null;
+  call('stop', { reason: code }).catch(() => setText('historyError', 'Could not finalize history. Check the table and storage.'));
+  setText('phase', 'OFF');
+  $('halt').disabled = $('start').disabled = $('undo').disabled = true;
+  $('watch').disabled = false;
+  $('calibrate').hidden = $('options').hidden = false;
+  $('stage').hidden = true;
+  canvas.width = 0;
+  renderPlay(null);
+  message(reason);
+  log(reason);
+}
+$('halt').onclick = () => stop('Auto stopped. Check outstanding wagers manually.', 'manual');
+window.addEventListener('keydown', e => { if (session && e.key === 'Escape') $('halt').click(); });
+window.addEventListener('pagehide', () => { if (session) $('halt').click(); });
+
+$('watch').onclick = () => {
+  if (!confirm('Start a fresh shoe? Confirm that betting is open, the bet is zero, all seats are covered and no cards have been dealt since the shuffle.')) return;
+  session = new AutoSession(cfg);
+  modeHelp();
+  setText('risk', '');
+  $('halt').disabled = false;
+  $('calibrate').hidden = $('options').hidden = true;
+  $('watch').disabled = true;
+  setText('phase', 'WATCH ONLY');
+  setText('stats', '');
+  setText('hands', '');
+  message('Checking the empty table…');
+  tick(++run);
+};
+
+$('start').onclick = async () => {
+  if (!latest || !session || armed || $('start').disabled || cfg.mode === 'manual') return;
+  const shadow = cfg.mode === 'shadow';
+  if (!shadow && !confirm(modes[cfg.mode] + ' on ' + source.host + '?\n' + cfg.name + ' · ' +
+      cfg.currency + ' · 1u = ' + display(cfg.minimum) + ' · opening cap ' + cfg.limit + 'u\nCheck balance ' +
+      display(latest.balance) + ' and table labels. Up to ' + cfg.rounds + ' hands and ' +
+      display(cfg.budget * cfg.minimum) + ' in planned wagers. Misreads can spend real money.')) return;
+  const token = run;
+  try {
+    await call('arm', { ...latest, settings: cfg, boxes, round: session.shoe.rounds + 1 });
+    if (run !== token) return;
+    armed = true;
+    armedAt = Date.now();
+    $('start').disabled = true;
+    setText('phase', modes[cfg.mode] + (shadow ? ' · NO CLICKS' : ' · ON'));
+    log(shadow ? 'Shadow recording started.' : 'Clicks enabled.');
+  } catch (err) { if (run === token) stop(err.message); }
+};
+
+$('approve').onclick = async () => {
+  const item = request;
+  if (!armed || !item) return;
+  $('approve').hidden = true;
+  try {
+    await call('approve', item);
+    if (request === item) approved = item.id;
+  } catch (err) { if (armed) stop(err.message); }
+};
+
+function approvalNeeded(round, step) {
+  if (cfg.mode !== 'semi') return false;
+  const extra = ['split','double'].includes(step.key);
+  if (!extra && (session.placed || !step.goal)) return false;
+  const id = [round, extra ? step.key : 'opening', step.goal || step.length].join('/');
+  if (approved === id) return false;
+  if (request?.id !== id) {
+    request = { round, step, id };
+    $('approve').textContent = 'Approve ' + (extra ? step.key : 'opening') + ' · ' +
+      display((extra ? session.placed : step.goal) * cfg.minimum);
+    $('approve').hidden = false;
+  }
+  return true;
+}
+
+let cancelRequested = false;
+$('undo').onclick = () => {
+  if (session && armed && confirm('Click the calibrated cancel / undo control once, then stop? Verify any remaining amount yourself.')) {
+    cancelRequested = true;
+    $('undo').disabled = true;
+  }
+};
+
+function displayTable(hands, stats) {
+  setText('hands', Object.entries(hands).map(([k, h]) => regions.hands[k].split(' ·')[0] + ' ' +
+    (h.map(rankLabel).join(' ') || '—')).join('   /   '));
+  const counts = `${stats.dealt}/${cfg.decks * 52} dealt · RC ${stats.rc} · TC ${stats.tc.toFixed(1)} · Est. edge ${(100 * stats.edge).toFixed(2)}%`;
+  const bet = ` · ${stats.action} · ${stats.units}u (${display(stats.units * cfg.minimum)}) · Used ${session.committed}/${cfg.budget}u`;
+  setText('stats', counts + (cfg.mode === 'manual' ? '' : bet));
+  renderPlay(stats.play, true, true);
+}
+
+/**
+ * Read and score stable frames for the active run token until the user stops or the table
+ * becomes unreliable.
+ */
+async function tick(token) {
+  let previous, scoreKey, stats, pending, uncertain = 0, lastTime = Date.now(), stableAt = lastTime;
+  let shadowUnits = 0, shadowRound = 0;
+  let changedAt = lastTime, lastView, manualUnits, lastNote, lastShadow, splitAt;
+  const ack = new Acknowledgement(cfg.timeout);
+  cancelRequested = false;
+  function note(text, data = {}) {
+    if (!armed || token !== run || text === lastNote && !data.misread) return;
+    lastNote = text;
+    call('note', { text, data: { ...data, round: session.shoe.rounds + 1 } })
+      .catch(() => { if (token === run) stop('Cannot write diagnostics. Check history storage.'); });
+  }
+  function hold(text) {
+    message(text);
+    note(text);
+  }
+  while (token === run) {
+    try {
+      const wasArmed = armed;
+      const shot = await frame();
+      if (token !== run) return;
+      if (wasArmed && armed && shot.reason) return stop('Auto off · ' + shot.reason + '. Manual control.');
+      if (Date.now() - lastTime > 4000) throw new Error('Capture gap. Count stopped.');
+      lastTime = Date.now();
+      if (lastTime - stableAt > 4000) throw new Error('No stable reading for four seconds.');
+      const snapshot = read();
+      const { hands, visible, numbers, key } = snapshot;
+      const open = visible.has('open'), clicking = live(cfg.mode);
+      const view = key + '/' + numbers.timer;
+      if (view !== lastView) { changedAt = lastTime; lastView = view; }
+      if (armed && clicking && lastTime - Math.max(changedAt, armedAt) >= cfg.freeze * 1000) {
+        note('Frozen readings');
+        return stop('Table readings frozen. Check the connection.', 'timeout');
+      }
+      if (splitAt) {
+        const status = splitStatus(visible);
+        if (status.startsWith('Split') && lastTime - splitAt < cfg.timeout * 1000) {
+          message('Split sent · manual control. Checking the active highlight.');
+          await new Promise(r => setTimeout(r, 200));
+          continue;
+        }
+        note(status);
+        return stop(status + '. Play both hands manually.', 'split');
+      }
+      latest = { ...shot, balance: numbers.balance };
+      const issue = clicking ? checkReading(cfg, snapshot) : null;
+      const sums = [...visible].filter(k => k.startsWith('sum'));
+      const amount = sums.length === 1 ? Number(sums[0].slice(3)) : null;
+      const missing = key.includes('?');
+      setText('health', missing ? 'Check ranks · ' + Object.keys(hands).filter(k => hands[k].includes('?')).join(', ')
+        : issue || (clicking ? 'Labels matched · Balance ' + display(numbers.balance) +
+          (cfg.seconds ? ' · Timer ' + (numbers.timer ?? 'unreadable') : '') : 'Read only · ' + modes[cfg.mode]));
+      if (!armed) $('start').disabled = true;
+      $('undo').disabled = !armed || !cfg.cancel || !session.placed || !open || !visible.has('cancel');
+      if (visible.has('shuffle')) return stop('Shuffle detected. Watch the next fresh shoe.', 'shuffle');
+      if (missing) {
+        previous = null;
+        renderPlay(null);
+        message('Uncertain rank. Holding clicks.');
+        if (!uncertain) note('Uncertain rank', { misread: true });
+        if (++uncertain >= 3) return stop('Uncertain cards. Count stopped.', 'uncertain');
+      } else if (previous !== key) {
+        uncertain = 0;
+        previous = key;
+        renderPlay(null);
+        message('Checking table…');
+      } else {
+        stableAt = lastTime;
+        if (armed && issue) {
+          note(issue, { misread: true });
+          return stop(issue, 'layout');
+        }
+        if (!session.shoe.started && clicking && amount !== 0) throw new Error('Verify an empty wager before starting.');
+        const before = session.shoe.rounds;
+        session.observe(hands, visible);
+        const round = session.shoe.rounds + 1;
+        if (before !== session.shoe.rounds) {
+          approved = request = manualUnits = null;
+          if (cfg.mode === 'shadow') session.seated = shadowUnits > 0;
+          $('approve').hidden = true;
+        }
+        const dealt = Object.values(session.shoe.counts).reduce((a,b) => a + b, 0);
+        if (armed && clicking && cfg.shoeCounter && numbers.dealt !== dealt) {
+          note('Shoe counter mismatch · possible shuffle or missed card', { misread: true });
+          return stop('Shoe counter mismatch. Verify the shuffle and cards.', 'uncertain');
+        }
+        if (armed && cfg.mode === 'play' && open) {
+          manualUnits = amount;
+          session.entry = stats;
+          session.openCounts = { ...session.shoe.counts };
+        }
+        let adopted;
+        if (armed && cfg.mode === 'play' && !open && !session.placed && manualUnits && hands.player.length >= 2) {
+          session.placed = session.goal = adopted = manualUnits;
+          session.committed += manualUnits;
+          session.roundsBet++;
+          session.phase = 'deal';
+        }
+        if (armed && cfg.mode === 'play' && !open && !session.placed && hands.player.length >= 2) {
+          return stop('Your opening wager could not be verified. Play manually.', 'amount');
+        }
+        const cacheKey = JSON.stringify([round, hands, session.seated]);
+        if (cacheKey !== scoreKey) {
+          scoreKey = cacheKey;
+          stats = null;
+          pending = call('score', { counts: session.shoe.counts, settings: cfg, dealer: hands.dealer,
+            cards: hands.player, seated: session.seated, playAnyway: cfg.playAnyway, limit: cfg.limit });
+          const job = pending;
+          job.then(result => {
+            if (run === token && pending === job) stats = result;
+          }).catch(err => { if (run === token && pending === job) stop(err.message); });
+          note('Cards · ' + Object.entries(hands).map(([k,v]) => k + ' ' + v.join('')).join(' / '),
+            { hands, dealt });
+        }
+        let waiting;
+        if (armed && clicking) {
+          const result = await call('observe', { ...shot, round, hands, visible: [...visible], numbers,
+            observed: session.shoe.hands, manualUnits: adopted, stats: session.entry || {}, counts: session.openCounts || session.shoe.counts,
+            units: adopted || (open && amount === session.placed ? amount : null) });
+          if (token !== run) return;
+          setText('risk', 'Session net ' + display(result.net) + ' · Wagered ' + display(result.used) +
+            ' · Elapsed ' + Math.floor((lastTime - armedAt) / 1000) + 's');
+          if (result.limit) { note(result.limit); return stop(result.limit, 'limit'); }
+          if (sums.length > 1 && open) return stop('Ambiguous wager display.', 'amount');
+          if (open && cfg.mode !== 'play' && amount != null && amount !== session.placed &&
+              !(ack.pending?.add && amount === session.placed - 1)) return stop('Unexpected wager change. Manual control.', 'takeover');
+          waiting = ack.read(snapshot);
+        }
+        if (!stats) {
+          message('Evaluating the table…');
+          await new Promise(resolve => setTimeout(resolve, 120));
+          continue;
+        }
+        displayTable(hands, stats);
+        if (!armed) {
+          $('start').disabled = !open || (clicking && (amount !== 0 || !!issue || (cfg.shoeCounter && numbers.dealt !== dealt))) || session.shoe.clearing;
+          message(issue || (cfg.mode === 'manual' ? 'Manual advice · clicks disabled.' : 'Watch only · ' + stats.action));
+        } else if (cfg.mode === 'shadow') {
+          if (open && shadowRound !== round) {
+            shadowRound = round;
+            shadowUnits = stats.dealt >= cfg.cut || session.roundsBet >= cfg.rounds ||
+              session.committed + 2 * stats.units > cfg.budget ? 0 : stats.units;
+            if (shadowUnits) session.roundsBet++;
+            session.committed += shadowUnits;
+          }
+          const forecast = open ? 'Would wager ' + display(shadowUnits * cfg.minimum) + ' · ' +
+            (shadowUnits !== stats.units ? 'Session limit' : stats.why)
+            : stats.play?.action ? 'Would ' + stats.play.action : 'Observing the deal';
+          const id = round + '/' + forecast + '/' + hands.player.join('');
+          if (id !== lastShadow) {
+            note(forecast, { hypothetical: true, hands, units: open ? shadowUnits : undefined, dealt: stats.dealt });
+            lastShadow = id;
+          }
+          message('Shadow · ' + forecast);
+        } else if (waiting && !cancelRequested) {
+          hold(waiting);
+        } else {
+          const step = cancelRequested ? { key: 'cancel' } : session.inspect({ ...snapshot, stats });
+          if (step.stop) { note(step.stop); return stop(step.stop, session.phase === 'amount' ? 'amount' : 'limit'); }
+          if (step.key) {
+            if (cancelRequested && !(session.placed && open && visible.has('cancel'))) throw new Error('Cancel no longer available.');
+            if (!visible.has(step.key)) throw new Error('Control unavailable.');
+            if (cfg.seconds && (numbers.timer == null || numbers.timer < cfg.seconds)) {
+              note('Timer below minimum');
+              return stop('Too little time to act. Manual control.', 'timeout');
+            }
+            if (approvalNeeded(round, step)) {
+              hold('Waiting for your approval. You can play manually.');
+            } else {
+              if (step.length) step.timing = visible.has('seat') ? 'active seat' :
+                visible.has('early') ? 'early choice' : 'enabled controls';
+              await call('click', { ...shot, step, round, stats, counts: session.shoe.counts });
+              if (token !== run) return;
+              log('Clicked ' + labels[step.key]);
+              if (step.next !== 'select') approved = request = null;
+              $('approve').hidden = true;
+              if (step.key === 'cancel') return stop('Cancel clicked once. Check the remaining wager.', 'cancel');
+              const finish = session.accept(step);
+              if (finish && cfg.splitCheck) splitAt = Date.now();
+              else if (finish) return stop(finish, 'split');
+              ack.sent(step, session.placed);
+              previous = null;
+            }
+          } else {
+            session.accept(step);
+            hold(step.wait || 'Watching the table…');
+          }
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 220));
+    } catch (err) {
+      if (token === run) {
+        const timeout = err.message.includes('timed out');
+        note(timeout ? 'Missing action acknowledgement' : 'Observation or action failed', { failed: true });
+        stop(err.message, timeout ? 'timeout' : 'interrupted');
+      }
+      return;
+    }
+  }
+}
+
 if (!window.tableControl) {
   message('Launch npm run auto to open a controller paired with a dedicated browser.');
   form.inert = true;
 } else {
   await casinoFolders(call, (library, previous) => {
     if (previous !== undefined && source) {
+      if (session) stop('Table changed. Check outstanding wagers and recalibrate.');
       resetSamples();
       $('calibrate').hidden = true;
       $('options').open = true;
