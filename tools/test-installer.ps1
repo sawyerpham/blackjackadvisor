@@ -32,6 +32,9 @@ try {
 } finally {
     Invoke-CheckedProgram (Join-Path $destination 'uninstall.exe') '/S'
 }
-if (Test-Path -LiteralPath (Join-Path $destination 'blackjack-advisor.exe')) { throw 'Uninstall failed' }
+$application = Join-Path $destination 'blackjack-advisor.exe'
+$deadline = (Get-Date).AddSeconds(30)
+while ((Test-Path -LiteralPath $application) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 250 }
+if (Test-Path -LiteralPath $application) { throw 'Uninstall failed' }
 New-Item -ItemType Directory -Force artifacts | Out-Null
 Copy-Item -LiteralPath $installer.FullName -Destination artifacts

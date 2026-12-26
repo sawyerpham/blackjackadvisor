@@ -27,10 +27,19 @@ async function selfTest() {
   if (site.host !== 'practice.invalid') throw new Error('Expected isolated practice tab');
   const shot = await dispatch({ op: 'frame' });
   if (!shot.png.startsWith('iVBOR')) throw new Error('Failed table capture');
+  const photo = new Image();
+  photo.src = 'data:image/png;base64,' + shot.png;
+  await photo.decode();
+  if (photo.width !== 960 || photo.height !== 640) throw new Error('Practice viewport size mismatch');
   const canvas = document.createElement('canvas');
   canvas.width = 350;
   canvas.height = 60;
   const ctx = canvas.getContext('2d');
+  ctx.drawImage(photo, 0, 0);
+  const frame = ctx.getImageData(0, 0, 350, 60).data;
+  if (!frame.some((v, i) => i % 4 === 0 && v < 64) || !frame.some((v, i) => i % 4 === 0 && v > 192)) {
+    throw new Error('Blank practice capture');
+  }
   for (const light of [true, false]) {
     ctx.fillStyle = light ? 'black' : 'white';
     ctx.fillRect(0,0,350,60);
