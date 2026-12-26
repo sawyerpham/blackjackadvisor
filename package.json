@@ -19,7 +19,10 @@
     "auto": "node tools/auto.js",
     "test:auto": "node test/autotest.js && node test/autoguards.js && node test/autohistory.js && node test/autobrowser.js",
     "test:engine": "node test/engine-public.js && node test/engine-parity.js --full",
-    "build:engine": "node src/engine/wasm.js"
+    "build:engine": "node src/engine/wasm.js",
+    "desktop": "node tools/desktop.js",
+    "build:desktop": "node tools/desktop.js build",
+    "test:desktop": "node tools/desktop.js test"
   },
   "dependencies": {
     "assemblyscript": "0.28.21",
