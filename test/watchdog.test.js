@@ -9,7 +9,7 @@ import { guardTargets } from '../ui/guards.js';
 
 const table = Object.assign(new EventEmitter(), {
   isClosed: () => false, url: () => 'https://practice.invalid', frames: () => [],
-  screenshot: async () => Buffer.from('frame'), evaluate: async () => ({size:'800,600',visible:true,online:true}),
+  screenshot: async () => Buffer.from('frame'), evaluate: async () => ({size:'800,600,0,0',visible:true,online:true}),
   exposeBinding:async () => {}, addInitScript:async () => {},
 });
 const tmp = mkdtempSync(path.join(os.tmpdir(),'bj-watchdog-'));

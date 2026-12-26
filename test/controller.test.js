@@ -98,6 +98,10 @@ try {
     try {
       if (name === 'initialize') return { result: (await dispatch({ op: 'stop', reason: 'layout' }), false) };
       if (name === 'update_status') return { result: ['', false] };
+      if (name === 'frame') {
+        const { image,...meta } = await dispatch({ op:'frame', clip:args.clip });
+        return { result: Buffer.concat([Buffer.from(JSON.stringify({...meta,length:image.length})+'\n'),image]).toString('base64') };
+      }
       if (name === 'checked') return errors.push(args.error), {};
       if (name !== 'control') return { result: await rust.request({ op: name }, Buffer.from(args, 'base64')) };
       const { command } = args;
@@ -108,7 +112,7 @@ try {
     window.__TAURI__ = { core: { async invoke(name, args) {
       const { error, result } = await window.nativeCall(name, args instanceof Uint8Array ? args.toBase64() : args);
       if (error) throw error;
-      return result;
+      return name === 'frame' ? Uint8Array.fromBase64(result).buffer : result;
     } } };
   });
   await controller.goto(base);

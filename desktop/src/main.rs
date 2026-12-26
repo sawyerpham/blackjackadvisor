@@ -4,7 +4,7 @@ mod updates;
 use blackjack_advisor::{recognition::Reader, solver::Solver, table};
 use serde_json::{json, Value};
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::{Child, ChildStdout, Command, Stdio},
     sync::Mutex,
@@ -121,13 +121,37 @@ async fn control(app: tauri::AppHandle, command: Value) -> Result<Value, String>
                 let input = serde_json::from_value(command).map_err(|e| e.to_string())?;
                 Ok(json!(table::next(input)))
             }
-            Some("layout") => Err("Reserved command".into()),
+            Some("layout" | "frame") => Err("Reserved command".into()),
             _ => state
                 .bridge
                 .lock()
                 .map_err(|_| "Table unavailable")?
                 .request(command),
         }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn frame(app: tauri::AppHandle, clip: Option<Value>) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Desktop>();
+        let mut bridge = state.bridge.lock().map_err(|_| "Table unavailable")?;
+        let meta = bridge.request(json!({"op":"frame","clip":clip}))?;
+        let len = meta["length"]
+            .as_u64()
+            .filter(|&n| n > 0 && n <= 128 * 1024 * 1024)
+            .ok_or("Invalid frame length")? as usize;
+        let mut data = serde_json::to_vec(&meta).map_err(|_| "Invalid metadata")?;
+        data.push(b'\n');
+        let header = data.len();
+        data.resize(header + len, 0);
+        bridge
+            .output
+            .read_exact(&mut data[header..])
+            .map_err(|_| "Incomplete table image")?;
+        Ok(tauri::ipc::Response::new(data))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -258,7 +282,6 @@ fn main() {
                 .build()?;
             Updates::start(app.handle());
             if test {
-                // The first launch of a new copy can wait on the system's scan of the bundled browser.
                 std::thread::spawn(|| {
                     std::thread::sleep(std::time::Duration::from_secs(150));
                     eprintln!("Desktop check timed out");
@@ -269,6 +292,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             control,
+            frame,
             initialize,
             train,
             recognize,

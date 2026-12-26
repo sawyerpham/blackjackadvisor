@@ -130,6 +130,8 @@ export class AutoHistory {
     const last = r.events.at(-1);
     if (last?.text === text && !data.result && !data.click && last.round === data.round) return;
     r.events.push({ at: now(), text, ...data });
+    if (data.hands && !data.failed && !data.click && !data.result && Date.now() - this.lastFlush < 750) return;
+    this.lastFlush = Date.now();
     this.store(r.host).write('sessions', this.reportId, r);
     this.revision++;
   }

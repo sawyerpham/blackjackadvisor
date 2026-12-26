@@ -1,12 +1,26 @@
 import { rankTemplates } from './recognize.js';
 
 const invoke = window.__TAURI__.core.invoke;
+let buffer;
+export async function capture(clip = null) {
+  const started = performance.now();
+  const packet = new Uint8Array(await invoke('frame',{clip}).catch(e => { throw new Error(String(e)); }));
+  const split = packet.indexOf(10);
+  if (split < 1) throw new Error('Missing image header');
+  const meta = JSON.parse(new TextDecoder().decode(packet.subarray(0,split)));
+  if (meta.length !== packet.length - split - 1) throw new Error('Frame size mismatch');
+  const image = await createImageBitmap(new Blob([packet.subarray(split+1)], {type:'image/png'}));
+  return {...meta,image,transfer:Math.max(0,performance.now()-started-meta.capture)};
+}
+
 const dispatch = command => invoke('control', { command }).catch(reason => { throw new Error(String(reason)); });
 
 /** Send only the selected rank strips to the native reader in a single local request. */
 export async function readHands(regions, light) {
   const entries = Object.entries(regions);
-  const packed = new Uint8Array(entries.reduce((n,[, image]) => n + image.data.length + 9, 0));
+  const size = entries.reduce((n,[, image]) => n + image.data.length + 9, 0);
+  const packed = buffer?.length === size ? buffer : new Uint8Array(size);
+  buffer = null;
   const header = new DataView(packed.buffer);
   let offset = 0;
   for (const [, image] of entries) {
@@ -17,6 +31,7 @@ export async function readHands(regions, light) {
     offset += 9 + image.data.length;
   }
   const hands = await invoke('recognize', packed).catch(reason => { throw new Error(String(reason)); });
+  buffer = packed;
   if (hands.length !== entries.length) throw new Error('Rank region mismatch.');
   return Object.fromEntries(entries.map(([key], i) => [key, hands[i]]));
 }
@@ -25,17 +40,17 @@ export async function readHands(regions, light) {
 async function selfTest() {
   const site = await dispatch({ op: 'site' });
   if (site.host !== 'practice.invalid') throw new Error('Expected isolated practice tab');
-  const shot = await dispatch({ op: 'frame' });
-  if (!shot.png.startsWith('iVBOR')) throw new Error('Failed table capture');
-  const photo = new Image();
-  photo.src = 'data:image/png;base64,' + shot.png;
-  await photo.decode();
+  const { image:photo } = await capture();
   if (photo.width !== 960 || photo.height !== 640) throw new Error('Practice viewport size mismatch');
   const canvas = document.createElement('canvas');
   canvas.width = 350;
   canvas.height = 60;
   const ctx = canvas.getContext('2d');
   ctx.drawImage(photo, 0, 0);
+  photo.close();
+  const small = await capture({x:20,y:10,width:220,height:90});
+  if (small.image.width !== 220 || small.image.height !== 90) throw new Error('Region capture failed');
+  small.image.close();
   const frame = ctx.getImageData(0, 0, 350, 60).data;
   if (!frame.some((v, i) => i % 4 === 0 && v < 64) || !frame.some((v, i) => i % 4 === 0 && v > 192)) {
     throw new Error('Blank practice capture');

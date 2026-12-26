@@ -19,6 +19,7 @@ export async function tableTransport(table, directory, healthy = () => true) {
   const site = () => table.isClosed() ? '' : casinoHost(table.url());
   let generation = 0, serial = 0, last, safety, release, pendingPointer, reason, allowInput = false;
   let storageError = false, arming = false, armToken = 0;
+  let baseline = process.cpuUsage(), sampled = performance.now();
   let lastObservation = 0, lastPulse = Date.now();
   function interlock(now = Date.now()) {
     if (now < lastPulse || now - lastPulse > 2200) return 'suspend';
@@ -113,12 +114,22 @@ export async function tableTransport(table, directory, healthy = () => true) {
     const epoch = generation;
     if (!host) throw new Error('Open the game in the dedicated table window first.');
     if (op === 'frame') {
+      const start = performance.now();
       const size = await geometry();
-      const image = await table.screenshot({ type: 'png', scale: 'css', timeout: 3000 });
+      const {clip} = command;
+      if (clip && !['x','y','width','height'].every(k => Number.isInteger(clip[k]) && clip[k] >= 0 && clip[k] <= 16384)) throw new Error('Invalid capture area.');
+      const [width,height,x,y] = size.split(',').map(Number);
+      const region = clip && !x && !y && clip.x + clip.width <= width && clip.y + clip.height <= height ? clip : undefined;
+      const image = await table.screenshot({ type: 'png', scale: 'css', timeout: 3000,clip:region });
       const after = await geometry();
       if (epoch !== generation || size !== after) throw new Error('Table changed during capture.');
       last = { id: ++serial, generation, size, time: Date.now() };
-      return { id: serial, generation, size, host, reason, png: image.toString('base64') };
+      const end = performance.now(), usage = process.cpuUsage(baseline);
+      const cpu = (usage.user + usage.system) / Math.max(1,end - sampled) / 10;
+      baseline = process.cpuUsage();
+      sampled = end;
+      return { id: serial, generation, size, host, reason, clip:region, capture:end-start,
+        cpu, memory: process.memoryUsage.rss(), image };
     }
     if (storageError) throw new Error('Check history storage and restart Auto.');
     if (op === 'approve' && safety?.cfg.mode === 'semi') {

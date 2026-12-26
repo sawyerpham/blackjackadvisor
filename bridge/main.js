@@ -57,7 +57,11 @@ try {
         }
       } else result = await transport.dispatch(cmd);
       if (cmd.op === 'site') result.shortcut = shortcutStatus;
-      process.stdout.write(JSON.stringify({ result: result ?? null }) + '\n');
+      if (cmd.op === 'frame') {
+        const { image, ...meta } = result;
+        process.stdout.write(JSON.stringify({result:{...meta,length:image.length}}) + '\n');
+        process.stdout.write(image);
+      } else process.stdout.write(JSON.stringify({ result: result ?? null }) + '\n');
     } catch (err) { process.stdout.write(JSON.stringify({ error: err.message }) + '\n'); }
   }
 } finally {

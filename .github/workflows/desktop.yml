@@ -47,6 +47,12 @@ jobs:
       - run: npx playwright install chromium
       - name: Test the app, solver parity and simulated table
         run: npm test
+      - name: Measure capture and scoring on two logical CPUs
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          (Get-Process -Id $PID).ProcessorAffinity = 3
+          node scripts/benchmark.js
       - name: Package and test the bundled application
         run: npm run build
       - name: Test signed updates with a disposable key

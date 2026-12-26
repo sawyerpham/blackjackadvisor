@@ -1,7 +1,7 @@
 import { modes, live, guardTargets, checkReading, splitStatus, Acknowledgement, Limits } from './guards.js';
 import { casinoFolders, endings } from './history.js';
 import { createNumberReader } from './recognize.js';
-import { readHands, start } from './desktop.js';
+import { capture, readHands, start } from './desktop.js';
 import { AutoSession, display, targets, matches, distinctive } from './state.js';
 
 const form = $('config'), canvas = $('frame'), context = canvas.getContext('2d', { willReadFrequently: true });
@@ -147,21 +147,46 @@ $('target').onchange = () => {
 };
 $('clear').onclick = () => { resetSamples(); progress(); message('Screenshots forgotten.'); };
 
+const timings = {};
+function measure(metric, ms) {
+  const readings = timings[metric] ??= [];
+  readings.push(ms);
+  if (readings.length > 90) readings.shift();
+}
+function renderTimings(shot) {
+  const rows = Object.entries(timings).map(([key,values]) => {
+    const sorted = values.toSorted((a,b) => a-b);
+    const at = n => sorted[Math.floor(n * sorted.length)].toFixed(1);
+    return key + ' ' + at(0.5) + ' / ' + at(0.95) + ' ms (' + values.length + ')';
+  });
+  setText('perf', rows.join(' · ') + ' · Bridge CPU ' + shot.cpu.toFixed(1) + '% of one core · RSS ' +
+    (shot.memory / 1048576).toFixed(0) + ' MiB · PNG ' + Math.ceil(shot.length / 1024) + ' KiB');
+}
+function bounds() {
+  const list = Object.values(boxes);
+  const x = Math.min(...list.map(b=>b.x)), y = Math.min(...list.map(b=>b.y));
+  return {x,y,width:Math.max(...list.map(b=>b.x+b.w))-x,height:Math.max(...list.map(b=>b.y+b.h))-y};
+}
 async function frame() {
-  const shot = await call('frame');
-  if (shot.host !== activeHost) throw new Error('Casino changed. Check the active setup.');
-  if (source && (shot.generation !== source.generation || shot.size !== source.size || shot.host !== source.host)) {
-    throw new Error('Navigation, scrolling or resize detected. Forget screenshots and recalibrate.');
-  }
-  const image = new Image();
-  image.src = 'data:image/png;base64,' + shot.png;
-  await image.decode();
-  if (!source) source = { generation: shot.generation, size: shot.size, host: shot.host };
-  if (canvas.width !== image.width || canvas.height !== image.height) {
-    canvas.width = image.width;
-    canvas.height = image.height;
-  }
-  context.drawImage(image, 0, 0);
+  const shot = await capture(session ? bounds() : null);
+  const {image,clip} = shot;
+  try {
+    if (shot.host !== activeHost) throw new Error('Casino changed. Check the active setup.');
+    if (source && (shot.generation !== source.generation || shot.size !== source.size || shot.host !== source.host)) {
+      throw new Error('Navigation, scrolling or resize detected. Verify all regions again.');
+    }
+    if (!source) source = { generation: shot.generation, size: shot.size, host: shot.host };
+    const [w,h] = shot.size.split(',').map(Number);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    if (image.width !== (clip?.width ?? w) || image.height !== (clip?.height ?? h)) throw new Error('Capture scale changed.');
+    context.drawImage(image,clip?.x ?? 0,clip?.y ?? 0);
+    measure('Capture',shot.capture);
+    measure('Transfer + decode',shot.transfer);
+    renderTimings(shot);
+  } finally { image.close(); }
   setText('host', shot.host);
   return { ...info(shot), reason: shot.reason };
 }
@@ -430,7 +455,9 @@ async function tick(token) {
       if (Date.now() - lastTime > 4000) throw new Error('Capture gap. Count stopped.');
       lastTime = Date.now();
       if (lastTime - stableAt > 4000) throw new Error('No stable reading for four seconds.');
+      const reading = performance.now();
       const snapshot = await read();
+      measure('Recognition',performance.now()-reading);
       if (token !== run) return;
       const { hands, visible, numbers, key } = snapshot;
       const open = visible.has('open'), clicking = live(cfg.mode);
@@ -511,10 +538,12 @@ async function tick(token) {
         if (cacheKey !== scoreKey) {
           scoreKey = cacheKey;
           stats = null;
+          const scoring = performance.now();
           pending = call('score', { counts: session.shoe.counts, settings: cfg, dealer: hands.dealer,
             cards: hands.player, seated: session.seated, playAnyway: cfg.playAnyway, limit: cfg.limit });
           const job = pending;
           job.then(result => {
+            measure('Solver',performance.now()-scoring);
             if (run === token && pending === job) stats = result;
           }).catch(err => { if (run === token && pending === job) stop(err.message); });
           note('Cards · ' + Object.entries(hands).map(([k,v]) => k + ' ' + v.join('')).join(' / '),
