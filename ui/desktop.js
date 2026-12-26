@@ -78,10 +78,14 @@ async function selfTest() {
 }
 
 async function showUpdate() {
-  const [message, busy] = await invoke('update_status').catch(() => ['', false]);
+  const [message, busy,automatic,notes] = await invoke('update_status').catch(() => ['', false]);
   const status = document.getElementById('updateStatus');
   status.textContent = message;
   status.hidden = !message;
+  setText('version',message);
+  setText('newNotes',notes || '');
+  $('autoUpdate').checked = automatic !== false;
+  $('checkUpdate').disabled = busy;
   if (busy) setTimeout(showUpdate, 2000);
 }
 
@@ -94,6 +98,14 @@ export async function start() {
       const report = () => dispatch({op:'incident'}).catch(()=>{});
       window.addEventListener('error',report);
       window.addEventListener('unhandledrejection',report);
+      $('checkUpdate').onclick = async () => {
+        try { await invoke('check_updates'); await showUpdate(); }
+        catch (error) { setText('version',String(error)); }
+      };
+      $('autoUpdate').onchange = async () => {
+        try { await invoke('update_preference',{automatic:$('autoUpdate').checked}); }
+        catch (error) { $('autoUpdate').checked = !$('autoUpdate').checked; setText('version',String(error)); }
+      };
       void showUpdate();
     }
     if (test) {

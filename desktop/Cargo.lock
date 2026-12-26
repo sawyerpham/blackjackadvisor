@@ -134,6 +134,8 @@ dependencies = [
 name = "blackjack-advisor"
 version = "1.1.0"
 dependencies = [
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",

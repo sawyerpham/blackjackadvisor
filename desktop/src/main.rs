@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod download;
 mod runtime;
 mod updates;
 use blackjack_advisor::{recognition::Reader, solver::Solver, table};
@@ -357,7 +358,9 @@ fn main() {
             train,
             recognize,
             checked,
-            updates::update_status
+            updates::update_status,
+            updates::check_updates,
+            updates::update_preference
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {

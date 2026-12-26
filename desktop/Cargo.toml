@@ -5,10 +5,12 @@ edition = "2021"
 default-run = "blackjack-advisor"
 
 [features]
-update-test = ["app", "tauri/test"]
-app = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol", "dep:tempfile", "dep:tauri-plugin-updater"]
+update-test = ["app", "tauri/test", "dep:rustls"]
+app = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol", "dep:tempfile","dep:reqwest", "dep:tauri-plugin-updater"]
 
 [dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring"], optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider","stream"], optional = true }
 tempfile = { version = "3", optional = true }
 tauri-plugin-updater = { version = "2.14.1", optional = true }
 serde = { version = "1", features = ["derive"] }

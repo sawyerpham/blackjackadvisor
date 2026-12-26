@@ -14,7 +14,6 @@ for (const found of [tag.replace(/^v/, ''), JSON.parse(read('package.json')).ver
   if (found !== version) throw new Error('Version mismatch: ' + found + ' and ' + version);
 }
 
-// Installed apps look for these filenames. Keep them in step with release_url in desktop/src/updates.rs.
 const runtime = read('desktop/runtime/runtime-id.txt').trim();
 const packages = {
   'darwin-aarch64': 'Blackjack-Advisor-arm64.app.tar.gz',
@@ -54,5 +53,5 @@ for (const [target, name] of Object.entries(packages)) {
   platforms[target] = { url: REPO + '/releases/download/' + tag + '/' + name, signature };
 }
 fs.writeFileSync(path.join(dir, 'latest.json'),
-  JSON.stringify({ version, pub_date: new Date().toISOString(), platforms }, null, 2) + '\n');
+  JSON.stringify({ version, notes:read('desktop/changes.txt').trim(), pub_date: new Date().toISOString(), platforms }, null, 2) + '\n');
 console.log('Signed ' + Object.keys(platforms).length + ' packages for ' + version);

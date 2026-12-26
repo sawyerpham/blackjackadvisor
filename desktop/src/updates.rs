@@ -1,8 +1,8 @@
 use crate::runtime::{self, Runtime};
 use std::{
     fs::{self, File},
-    io::{self, Read, Seek, Write},
-    path::Path,
+    io::{self, Read, Seek},
+    path::{Path, PathBuf},
     sync::Mutex,
     time::Duration,
 };
@@ -28,6 +28,7 @@ struct Progress {
 pub struct Updates {
     progress: Mutex<Progress>,
     session: Option<File>,
+    cache: PathBuf,
     runtime: Option<Runtime>,
 }
 
@@ -65,16 +66,30 @@ impl Updates {
         Self {
             runtime,
             session,
+            cache: local.join("updates"),
             ..Default::default()
         }
     }
 
     pub fn start(app: &AppHandle) {
+        if !app.state::<Self>().cache.join("manual").exists() {
+            Self::check(app);
+        }
+    }
+
+    fn check(app: &AppHandle) {
         let state = app.state::<Self>();
         if state.session.is_none() {
             return;
         }
-        state.report("Checking for updates…".into(), true, None);
+        {
+            let mut progress = state.progress.lock().unwrap();
+            if progress.busy || progress.ready.is_some() {
+                return;
+            }
+            progress.busy = true;
+            progress.message = "Checking for updates…".into();
+        }
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let updates = app.state::<Self>();
@@ -149,10 +164,7 @@ impl Updates {
             true,
             None,
         );
-        update.timeout = Some(Duration::from_secs(900));
-        let bytes = update.download(|_, _| {}, || {}).await?;
-        let mut file = tempfile::tempfile()?;
-        file.write_all(&bytes)?;
+        let file = crate::download::package(&self.cache, &update, compact).await?;
         Ok(Some(Package {
             update,
             file,
@@ -180,15 +192,55 @@ impl Updates {
 }
 
 #[tauri::command]
-pub fn update_status(state: State<Updates>) -> (String, bool) {
+pub fn check_updates(app: AppHandle) -> std::result::Result<(), String> {
+    if app.state::<Updates>().session.is_none() {
+        return Err("Update checks require a packaged app.".into());
+    }
+    Updates::check(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn update_preference(
+    state: State<Updates>,
+    automatic: bool,
+) -> std::result::Result<(), String> {
+    let path = state.cache.join("manual");
+    fs::create_dir_all(&state.cache).map_err(|e| e.to_string())?;
+    if automatic {
+        if path.exists() {
+            fs::remove_file(path).map_err(|e| e.to_string())?;
+        }
+    } else {
+        fs::write(path, []).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn update_status(state: State<Updates>) -> (String, bool, bool, String) {
     let progress = state.progress.lock().unwrap();
     let version = env!("CARGO_PKG_VERSION");
-    let message = if progress.message.is_empty() {
-        String::new()
+    let text = if state.runtime.is_none() {
+        "Development build"
+    } else if state.session.is_none() {
+        "Updates unavailable"
+    } else if progress.message.is_empty() {
+        "Manual updates"
     } else {
-        format!("v{version} · {}", progress.message)
+        &progress.message
     };
-    (message, progress.busy)
+    let notes = progress
+        .ready
+        .as_ref()
+        .and_then(|p| p.update.body.as_deref())
+        .unwrap_or_default();
+    (
+        format!("v{version} · {text}"),
+        progress.busy,
+        !state.cache.join("manual").exists(),
+        notes.chars().take(4000).collect(),
+    )
 }
 
 #[cfg(test)]
@@ -295,6 +347,7 @@ fn signed_package_lifecycle() -> Result<()> {
     ));
     let mut bytes = fs::read(&payload)?;
     update.verify(&bytes)?;
+    crate::download::test_resume(dir, &update, &bytes)?;
     manifest["version"] = json!("99.0.1");
     assert!(updater
         .restore_update(manifest.clone())?
