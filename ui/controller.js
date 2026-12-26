@@ -29,7 +29,7 @@ function settings() {
     Object.assign(s, { limit: 1, minimum: 1, budget: 0, rounds: 0, cut: s.decks * 52 - 13 });
   }
   s.spot = s.workflow === 'spot';
-  for (const k of ['minimum','maxBet','floor','profit','loss','drawdown']) {
+  for (const k of ['minimum','dailyCap','weeklyCap','maxBet','floor','profit','loss','drawdown']) {
     s[k] = Math.round(Number(s[k]) * 100);
     if (!Number.isSafeInteger(s[k])) { message('Amount too large.'); return; }
   }

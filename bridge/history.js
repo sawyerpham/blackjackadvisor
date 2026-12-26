@@ -1,3 +1,4 @@
+import { pending } from './budget.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -28,7 +29,7 @@ function write(file, value) {
 
 function setup(input) {
   const keys = ['name', 'workflow', 'others', 'decks', 'peek', 'minimum', 'limit', 'rounds',
-    'maxSplits','doubleRule','payout','resplitAces','drawAces','dependentSplits','budget', 'cut', 'confirm', 'cancel', 'seat', 'shuffle', 'light', 'hitSoft17',
+    'dailyCap','weeklyCap','maxSplits','doubleRule','payout','resplitAces','drawAces','dependentSplits','budget', 'cut', 'confirm', 'cancel', 'seat', 'shuffle', 'light', 'hitSoft17',
     'doubleAfterSplit', 'lateSurrender', 'playAnyway', 'mode', 'maxBet', 'loss', 'profit',
     'floor', 'drawdown', 'minutes', 'streak', 'timeout', 'seconds', 'checkSeats', 'checkTotal',
     'queue', 'early', 'blocker', 'sidePrompt', 'shoeCounter', 'splitCheck', 'lightNumbers', 'precision', 'freeze', 'currency'];
@@ -89,6 +90,17 @@ export class AutoHistory {
     }
     this.revision++;
     return this.library(host);
+  }
+
+  review(host, id) {
+    if (this.session || !id) throw new Error('Stop Auto before reviewing.');
+    const store = this.store(host);
+    const row = store.db.prepare("SELECT body FROM records WHERE kind='bets' AND id=?").get(id);
+    if (!row) throw new Error('Missing wager.');
+    const bet = JSON.parse(row.body);
+    if (!pending(bet)) throw new Error('Already reviewed.');
+    store.write('bets', id, { ...bet, reviewed: now() });
+    this.revision++;
   }
 
   page(host, page = 0) {

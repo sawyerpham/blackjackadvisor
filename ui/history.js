@@ -31,7 +31,7 @@ function eventLabel(event, minimum) {
   return label;
 }
 
-function renderBet(bet, expanded, activeId) {
+function renderBet(bet, expanded, activeId, review) {
   if (bet.unreadable) return node('p', 'Unable to read ' + bet.unreadable);
   const { settings: s, opening: o, targetUnits, observedUnits, end } = bet;
   const status = end ? endings[end.reason] || end.reason : activeId === bet.id ? 'In progress' : 'Unresolved · no closing record';
@@ -63,6 +63,12 @@ function renderBet(bet, expanded, activeId) {
   for (const e of bet.events) timeline.append(node('li', time(e.at) + ' · ' + eventLabel(e, s.minimum)));
   if (end) timeline.append(node('li', time(end.at) + ' · ' + status));
   row.append(timeline, node('small', 'Session ' + bet.sessionId + ' · Bet ' + bet.id));
+  if (bet.reviewed) row.append(node('p','Reviewed ' + local(bet.reviewed) + ' · outcome still unverified'));
+  else if (!bet.result && end?.reason !== 'round' && activeId !== bet.id) {
+    const button = node('button','I checked this interrupted wager');
+    button.onclick = () => review(bet.id);
+    row.append(button);
+  }
   return row;
 }
 
@@ -136,7 +142,12 @@ export async function casinoFolders(call, onSite) {
       setText('historyTitle', 'Bet history · ' + result.count + (result.count === 1 ? ' entry' : ' entries'));
       setText('tables', result.tables.length ? 'Saved setups · ' + result.tables.join(' / ') : 'No saved setups here.');
       const expanded = new Set([...$('records').querySelectorAll('details[open]')].map(el => el.dataset.id));
-      $('records').replaceChildren(...result.bets.map(bet => renderBet(bet, expanded, result.activeId)));
+      $('records').replaceChildren(...result.bets.map(bet => renderBet(bet, expanded, result.activeId, async betId => {
+        try {
+          await call('review',{host,betId});
+          if (folder.value === host) await show(page);
+        } catch (err) { setText('historyError',err.message); }
+      })));
       if (!result.count) $('records').append(node('p', 'No Auto bets recorded for this casino.'));
       $('newer').disabled = !page;
       $('older').disabled = !result.more;

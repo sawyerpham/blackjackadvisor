@@ -1,3 +1,4 @@
+import { carryOver } from './budget.js';
 import { AutoHistory, casinoHost } from './history.js';
 import { AutoSafety, claimClicks, approvalId } from './safety.js';
 
@@ -74,6 +75,11 @@ export async function tableTransport(table, directory) {
     const host = site(), op = command.op;
     if (op === 'site') return { host, generation, revision: history.revision, storageError, reason };
     if (op === 'library') return history.library(host);
+    if (op === 'review') {
+      const releaseReview = await claimClicks();
+      try { return history.review(command.host, command.betId); }
+      finally { releaseReview(); }
+    }
     if (op === 'history') return history.page(command.host, command.page);
     if (op === 'sessions') return history.sessions(command.host, command.page);
     if (op === 'save') {
@@ -119,6 +125,7 @@ export async function tableTransport(table, directory) {
           const unlock = await claimClicks();
           if (armToken !== token) { unlock(); throw new Error('Table changed during activation.'); }
           release = unlock;
+          carryOver(history.store(host), guard.limits);
           safety = guard;
           allowInput = guard.cfg.mode === 'play';
         }

@@ -73,11 +73,14 @@ export class Limits {
     this.start = this.last = this.peak = start;
     this.at = at;
     this.streak = this.used = this.hands = 0;
-    this.exposure = 0;
+    this.daily = this.weekly = this.exposure = 0;
   }
 
   check(extra = 0, now = Date.now()) {
     const s = this.cfg;
+    if (this.day != null && new Date(now).setHours(0,0,0,0) !== this.day) return 'Date changed. Verify daily limits.';
+    if (s.dailyCap && this.daily + extra > s.dailyCap) return 'Daily Auto cap exceeded.';
+    if (s.weeklyCap && this.weekly + extra > s.weeklyCap) return 'Weekly Auto cap exceeded.';
     if (s.minutes && now - this.at >= s.minutes * 60000) return 'Session duration reached.';
     const exceeds = (used, cap) => cap && (used >= cap || used + extra > cap);
     if (exceeds(this.start - this.last, s.loss)) return 'Stop loss reached or at risk.';
@@ -97,7 +100,14 @@ export class Limits {
     if (reason) throw new Error(reason);
   }
 
-  commit(units) {
+  commit(units, automated = true) {
+    if (automated) {
+      const amount = units * this.cfg.minimum;
+      if (this.cfg.dailyCap && this.daily + amount > this.cfg.dailyCap) throw new Error('Daily Auto cap exceeded.');
+      if (this.cfg.weeklyCap && this.weekly + amount > this.cfg.weeklyCap) throw new Error('Weekly Auto cap exceeded.');
+      this.daily += amount;
+      this.weekly += amount;
+    }
     if (!this.exposure) this.hands++;
     this.exposure += units * this.cfg.minimum;
     this.used += units * this.cfg.minimum;
@@ -116,7 +126,7 @@ export class Limits {
     else expected = p === d ? 0 : -stake;
     if (this.cfg.mode === 'bet' && hands.player.length === 3 && expected &&
         delta === 2 * expected && Math.abs(expected) === stake) {
-      this.commit(stake / this.cfg.minimum);
+      this.commit(stake / this.cfg.minimum, false);
       expected *= 2;
     }
     if (!stake || !Number.isSafeInteger(balance) || delta !== expected) throw new Error('Balance and observed result disagree. Review the wager.');

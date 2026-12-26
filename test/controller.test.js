@@ -231,6 +231,8 @@ try {
   for (const text of ['Target 50.00', 'Displayed bet 25.00', 'Displayed bet 50.00', 'Sent hit',
     'Sent stand', 'player 5 3 Q', 'seat 1 K 7', 'Estimated edge', 'EV in units']) assert.ok(record.includes(text), text);
   assert.equal(record.match(/Sent chip/g).length, 2);
+  await controller.click('#records button');
+  await controller.waitForFunction(() => document.querySelector('#records').textContent.includes('Reviewed'));
   assert.equal(await controller.innerText('#historyError'), '');
   await controller.click('#sessions > summary');
   await controller.waitForSelector('#reports summary');
@@ -295,6 +297,7 @@ try {
     await table.evaluate(() => { window.balance = '1000'; window.clicks = []; window.draw(undefined, 'setup'); });
     await controller.locator('#options').evaluate(el => el.open = true);
     await controller.selectOption('[name=mode]', mode);
+    await controller.fill('[name=name]', 'Practice ' + mode);
     await controller.check('[name=playAnyway]');
     await controller.fill('[name=limit]', '1');
     await controller.fill('[name=rounds]', '1');
@@ -344,6 +347,24 @@ try {
     window.draw();
     document.querySelector('canvas').setAttribute('aria-disabled', 'true');
   });
+  await click('watch');
+  await controller.click('#verify [value=yes]');
+  await controller.waitForFunction(() => !document.querySelector('#start').disabled);
+  await click('start');
+  await controller.click('#verify [value=yes]');
+  await controller.waitForFunction(() => document.querySelector('#phase').textContent === 'OFF');
+  assert.match(await controller.innerText('#message'), /hand limit/);
+  assert.deepEqual(await table.evaluate(() => window.clicks), []);
+  await controller.locator('#options').evaluate(el => el.open = true);
+  await controller.fill('[name=name]', 'Disabled controls');
+  await click('configure');
+  await snap();
+  for (const [i, key] of ['dealer','player','other1'].entries()) await mark(key, 42, 32 + i * 70, 400, 39);
+  for (const [key,x,y] of [['open',54,364],['chip',189,364],['identity',604,34],['stakes',604,94],['balance',604,154],['sum0',324,364]]) await mark(key,x,y);
+  await table.evaluate(() => window.draw(undefined,'open',25));
+  await snap();
+  await mark('sum1',324,364);
+  await table.evaluate(() => window.draw());
   await arm();
   await controller.waitForFunction(() => document.querySelector('#phase').textContent === 'OFF');
   assert.match(await controller.innerText('#message'), /disabled or obscured/);

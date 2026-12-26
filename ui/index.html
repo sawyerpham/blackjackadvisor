@@ -134,8 +134,8 @@
         <label>Maximum splits<select name="maxSplits"><option>0</option><option selected>1</option><option>2</option><option>3</option></select></label>
         <label>Minimum chip = 1 unit<input name="minimum" type="number" min="0.01" step="0.01" max="9999999" placeholder="e.g. 25" required></label>
         <label>Max opening units<input name="limit" type="number" min="1" max="12" required placeholder="1–12"></label>
-        <label>Max hands bet<input name="rounds" type="number" min="1" max="100" required></label>
-        <label>Total wager cap · units<input name="budget" type="number" min="2" max="2400" required></label>
+        <label>Max hands per day<input name="rounds" type="number" min="1" max="100" required></label>
+        <label>Daily setup cap · units<input name="budget" type="number" min="2" max="2400" required></label>
         <label>Stop before next bet at<input name="cut" type="number" min="1" max="403" required placeholder="Cards dealt"></label>
       </div>
       <div class="row">
@@ -155,10 +155,12 @@
       <p id="modeHelp" class="minor"></p>
       <details id="guards">
         <summary>Auto guardrails · per setup</summary>
-        <p class="minor">Optional amounts use the table currency. Leave blank to disable a limit. Limits apply to automated actions only. Each new activation starts a session. Allow room for twice the opening stake.</p>
+        <p class="minor">Optional amounts use the table currency. Leave blank to disable a limit. Limits apply to automated actions only. Setup limits carry over until local midnight. Daily and Monday–Sunday spending caps count automated wager attempts in this casino and currency. Unresolved stakes are counted conservatively. Allow room for twice the opening stake.</p>
         <div class="grid">
           <label>Currency<input name="currency" maxlength="8" placeholder="USD"></label>
           <label>Max hand incl. extras<input name="maxBet" type="number" min="0.01" step="0.01"></label>
+          <label>Daily Auto cap<input name="dailyCap" type="number" min="0.01" step="0.01"></label>
+          <label>Weekly Auto cap<input name="weeklyCap" type="number" min="0.01" step="0.01"></label>
           <label>Stop loss<input name="loss" type="number" min="0.01" step="0.01"></label>
           <label>Stop profit<input name="profit" type="number" min="0.01" step="0.01"></label>
           <label>Balance floor<input name="floor" type="number" min="0.01" step="0.01"></label>

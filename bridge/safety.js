@@ -66,7 +66,7 @@ export class AutoSafety {
     this.snapshot = { id, hands, seen, numbers };
     if (this.cfg.mode === 'play' && manualUnits && !this.units) {
       this.limits.reserve(manualUnits);
-      this.limits.commit(manualUnits);
+      this.limits.commit(manualUnits, false);
       this.units = this.goal = manualUnits;
     }
     if (!this.units && seen.has('open') && seen.has('sum0') && numbers.balance !== this.limits.last) {
