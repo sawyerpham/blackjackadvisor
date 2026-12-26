@@ -1,0 +1,24 @@
+[package]
+name = "blackjack-advisor"
+version = "1.0.0"
+edition = "2021"
+default-run = "blackjack-advisor"
+
+[features]
+app = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", optional = true }
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true }
+
+[[bin]]
+name = "blackjack-advisor"
+path = "src/main.rs"
+required-features = ["app"]
+
+[profile.release]
+opt-level = 2

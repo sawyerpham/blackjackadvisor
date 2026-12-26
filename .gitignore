@@ -12,3 +12,7 @@ overnight.pid
 local.config.js
 
 CLAUDE.md
+
+desktop/target/
+desktop/gen/
+desktop/target-build.log
