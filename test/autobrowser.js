@@ -7,7 +7,26 @@ import { once } from 'node:events';
 import { chromium } from 'playwright';
 import { screenRequest } from '../src/screen/route.js';
 import { connectTable } from '../src/screen/auto-browser.js';
+import { arrangeAutoWindows, autoLayout } from '../src/screen/auto-workspace.js';
 import { shutdownPlay } from '../src/engine/play.js';
+
+const primary = { isPrimary: true, availLeft: 0, availTop: 25, availWidth: 1440, availHeight: 850 };
+const portrait = { isPrimary: false, availLeft: 1440, availTop: -600, availWidth: 900, availHeight: 1500 };
+assert.equal(autoLayout([primary], 'secondary'), null);
+assert.equal(autoLayout([primary, portrait], 'off'), null);
+assert.equal(autoLayout([primary, portrait], '2'), null);
+assert.deepEqual(autoLayout([primary, portrait], 'secondary'), {
+  table: { left: 1440, top: -600, width: 900, height: 900 },
+  controller: { left: 1440, top: 300, width: 900, height: 600 },
+});
+assert.deepEqual(autoLayout([primary, portrait], '0'), autoLayout([primary, portrait], 'primary'));
+assert.deepEqual(autoLayout([primary], 'primary').controller, { left: 960, top: 25, width: 480, height: 850 });
+
+async function windowBounds(page) {
+  const session = await page.context().newCDPSession(page);
+  try { return (await session.send('Browser.getWindowForTarget')).bounds; }
+  finally { await session.detach(); }
+}
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bj-auto-'));
 const server = http.createServer((req, res) => {
@@ -17,13 +36,20 @@ const server = http.createServer((req, res) => {
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const base = 'http://127.0.0.1:' + server.address().port;
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--screen-info={1920x1080}{-1600,0 1600x900}'] });
 const controller = await browser.newPage({ viewport: { width: 1100, height: 1000 } });
 const table = await browser.newPage({ viewport: { width: 800, height: 500 } });
 const errors = [];
 controller.on('pageerror', e => errors.push(e.message));
 controller.setDefaultTimeout(6000);
 try {
+  const work = await browser.newPage({ viewport: null });
+  await work.setContent('<input><script>window.clicks = 0; onclick = () => window.clicks++;</script>');
+  const originalBounds = await windowBounds(work);
+  assert.equal(await arrangeAutoWindows(table, controller, 'secondary'), true);
+  assert.deepEqual(await windowBounds(table), { left: -1600, top: 0, width: 1067, height: 900, windowState: 'normal' });
+  assert.deepEqual(await windowBounds(controller), { left: -533, top: 0, width: 533, height: 900, windowState: 'normal' });
+  assert.deepEqual(await windowBounds(work), originalBounds);
   await table.goto(base + '/table');
   const drawTable = () => {
     const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d');
@@ -66,6 +92,9 @@ try {
   const inFolder = host => controller.waitForFunction(host =>
     document.querySelector('#folder').value === host, host);
   await inFolder('127.0.0.1');
+  await controller.setViewportSize({ width: 480, height: 780 });
+  assert.equal(await controller.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await controller.setViewportSize({ width: 1100, height: 1000 });
   controller.on('dialog', d => d.accept());
   const click = id => controller.click('#' + id);
   await controller.selectOption('[name=mode]', 'full');
@@ -142,6 +171,9 @@ try {
   await draws([['2','4','3','8'],[],['5','6']], 'deal');
   await dealt(6);
   assert.deepEqual(await table.evaluate(() => window.clicks), []);
+  await work.bringToFront();
+  await work.focus('input');
+  await work.keyboard.type('My ');
   await table.evaluate(() => window.draw());
   await clicks(1);
   await controller.waitForTimeout(750);
@@ -154,6 +186,10 @@ try {
   await clicks(3);
   await draws([['T'],['5','3','Q'],['K','7']], 'play');
   await clicks(4);
+  await work.keyboard.type('work');
+  assert.equal(await work.inputValue('input'), 'My work');
+  assert.equal(await work.evaluate(() => window.clicks), 0);
+  assert.deepEqual(await windowBounds(work), originalBounds);
   const coords = await table.evaluate(() => window.clicks);
   assert.equal(coords.length, 4);
   for (const [i, x] of [243,243,108,243].entries()) {
