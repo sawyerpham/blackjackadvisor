@@ -123,19 +123,19 @@ export class AutoHistory {
     this.revision++;
   }
 
-  page(host, page = 0) {
+  page(host, page = 0,search) {
     if (!fs.existsSync(this.folder(host))) return { bets: [], tables: [], activeId: null, count: 0, more: false, revision: this.revision };
     const store = this.store(host);
-    const { rows: bets, count, more } = store.page('bets', page);
+    const { rows: bets, count, more } = store.page('bets', page,search);
     const tables = store.profiles().map(s => s.name + ' · ' + s.decks + ' decks');
     return { bets, tables, activeId: this.bet?.host === host ? this.bet.id : null, count, more, revision: this.revision };
   }
 
-  sessions(host, page = 0) {
+  sessions(host, page = 0,search) {
     if (!fs.existsSync(this.folder(host))) return {
       rows: [], totals: { clicks: 0, misreads: 0, errors: 0, stopped: 0, shoes: 0, pen: 0 }, count: 0, more: false,
     };
-    return this.store(host).sessions(page);
+    return this.store(host).sessions(page,search);
   }
 
   note(text, data = {}) {

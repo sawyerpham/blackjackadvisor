@@ -1,3 +1,4 @@
+import { report } from './reports.js';
 import { archive,crash } from './archive.js';
 import { carryOver } from './budget.js';
 import { AutoHistory, casinoHost } from './history.js';
@@ -94,6 +95,21 @@ export async function tableTransport(table, directory, healthy = () => true) {
       if (safety || arming) stop('crash');
       return;
     }
+    if (op === 'report') {
+      if (safety) throw new Error('Stop Auto to generate a report.');
+      return report(history,command.host,command.filters);
+    }
+    if (op === 'quality') {
+      if (!history.report) return;
+      const quality = history.report.quality ??= {};
+      for (const [key,miss] of Object.entries(command.readings)) {
+        if (!/^(player|dealer|other[1-6])$/.test(key)) continue;
+        const q = quality[key] ??= {reads:0,missed:0};
+        q.reads++;
+        if (miss) q.missed++;
+      }
+      return;
+    }
     if (op === 'archive') {
       if (command.action === 'list') return archive(history,command.host,'list');
       const unlock = await claimClicks();
@@ -110,8 +126,8 @@ export async function tableTransport(table, directory, healthy = () => true) {
       try { return history.review(command.host, command.betId); }
       finally { releaseReview(); }
     }
-    if (op === 'history') return history.page(command.host, command.page);
-    if (op === 'sessions') return history.sessions(command.host, command.page);
+    if (op === 'history') return history.page(command.host, command.page,command.search);
+    if (op === 'sessions') return history.sessions(command.host, command.page,command.search);
     if (op === 'save') {
       if (history.session || host !== command.host) throw new Error('Table changed. Check the active casino.');
       return history.save(host, command.settings);

@@ -57,17 +57,20 @@ export class CasinoStore {
     this.db.prepare('INSERT OR REPLACE INTO records VALUES (?,?,?)').run(kind, id, JSON.stringify(record));
   }
 
-  page(kind, page) {
+  page(kind, page, search = '') {
     const offset = page * pageSize;
     if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(offset)) throw new Error('Invalid page.');
-    const { count } = this.db.prepare('SELECT COUNT(*) AS count FROM records WHERE kind=?').get(kind);
-    const rows = this.db.prepare('SELECT body FROM records WHERE kind=? ORDER BY id DESC LIMIT ? OFFSET ?')
-      .all(kind, pageSize, offset).map(row => JSON.parse(row.body));
+    const term = String(search).trim().slice(0,100).toLowerCase();
+    const where = ` WHERE kind=? AND (?='' OR instr(lower(body),?) OR instr(lower(replace(replace(replace(body, '","', ' '), '[', ''), ']', '')),?))`;
+    const params = [kind,term,term,term];
+    const { count } = this.db.prepare('SELECT COUNT(*) AS count FROM records'+where).get(...params);
+    const rows = this.db.prepare('SELECT body FROM records'+where+' ORDER BY id DESC LIMIT ? OFFSET ?')
+      .all(...params,pageSize, offset).map(row => JSON.parse(row.body));
     return { rows, count, more: count > offset + pageSize };
   }
 
-  sessions(page) {
-    const result = this.page('sessions', page);
+  sessions(page,search) {
+    const result = this.page('sessions', page,search);
     result.rows = result.rows.filter(row => !row.unreadable);
     result.totals = { ...this.db.prepare(`SELECT
       CAST(total(body->>'clicks') AS INTEGER) AS clicks,

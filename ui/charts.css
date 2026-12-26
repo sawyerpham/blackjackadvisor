@@ -1,0 +1,13 @@
+#metrics, #distribution { display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(136px,1fr)); }
+#metrics div { display:grid; gap:4px; background:var(--bg); padding:14px; border-radius:10px; }
+#metrics span { color:var(--dim); font-size:12px; }
+#metrics strong { color:var(--good); font-size:23px; font-variant-numeric:tabular-nums; }
+#distribution { grid-template-columns:repeat(10,minmax(0,1fr)); gap:4px; align-items:end; text-align:center; }
+#distribution div { display:grid; gap:5px; font-size:12px; }
+#distribution i { background:var(--good); border-radius:3px 3px 0 0; }
+#distribution small { font-size:10px; }
+#analytics { overflow-wrap:anywhere; }
+#analytics .row { margin:12px 0; }
+#outcomes { margin:16px 0; font-size:13px; }
+#outcomes p { margin:6px 0; }
+#search { width:100%; margin:6px 0; }

@@ -522,6 +522,7 @@ function displayTable(hands, stats) {
 async function tick(token) {
   let revision = correctionRevision;
   let previous, scoreKey, stats, pending, uncertain = 0, lastTime = Date.now(), stableAt = lastTime;
+  let dealStarted;
   let shadowUnits = 0, shadowRound = 0;
   let changedAt = lastTime, lastView, manualUnits, lastNote, lastShadow, splitAt;
   const ack = new Acknowledgement(cfg.timeout);
@@ -576,6 +577,11 @@ async function tick(token) {
         scoreKey = previous = pending = stats = null;
       }
       const missing = key.includes('?');
+      if (armed) {
+        const readings = Object.fromEntries(Object.entries(hands).map(([seat,cards])=>[seat,cards.includes('?')]));
+        await call('quality',{readings});
+        if (token !== run) return;
+      }
       setText('health', missing ? 'Check ranks · ' + Object.keys(hands).filter(k => hands[k].includes('?')).join(', ')
         : issue || (clicking ? 'Labels matched · Balance ' + display(numbers.balance) +
           (cfg.seconds ? ' · Timer ' + (numbers.timer ?? 'unreadable') : '') : 'Read only · ' + modes[cfg.mode]));
@@ -606,7 +612,10 @@ async function tick(token) {
         const before = session.shoe.rounds;
         session.observe(hands, visible);
         const round = session.shoe.rounds + 1;
+        if (armed && !open && !dealStarted && Object.values(hands).some(h=>h.length)) dealStarted = lastTime;
         if (before !== session.shoe.rounds) {
+          if (dealStarted) note('Round cleared',{roundMs:lastTime-dealStarted});
+          dealStarted = null;
           approved = request = manualUnits = null;
           if (cfg.mode === 'shadow') session.seated = shadowUnits > 0;
           $('approve').hidden = true;

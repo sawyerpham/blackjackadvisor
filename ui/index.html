@@ -66,7 +66,7 @@
   }
   [hidden] { display:none !important; }
 </style>
-</head>
+<link rel="stylesheet" href="/charts.css"></head>
 <body>
 <main>
   <header><h1>Blackjack · Auto</h1><strong id="phase">OFF</strong>
@@ -111,6 +111,7 @@
       <p id="archiveResult" role="status" class="minor"></p>
     </details>
     <div id="historyError" role="alert"></div>
+    <label>Search hands, wagers and sessions<input id="search" type="search" placeholder="Table, action or cards e.g. A K" maxlength="100"></label>
     <details id="history">
       <summary id="historyTitle">Bet history</summary>
       <p id="tables" class="minor"></p>
@@ -216,6 +217,22 @@
     <div id="samples"></div>
     <p class="minor">Use one stable wager readout for the empty total and every allowed amount. Capture it when those values are already visible. Use practice play for setup. No images are saved to disk.</p>
     <button id="clear">Forget screenshots</button>
+  </section>
+  <section id="analytics" class="panel" hidden>
+    <div class="row"><h2>Analytics</h2><button id="refresh">Refresh</button></div>
+    <div class="grid">
+      <label>Table<select id="filterTable"><option value="">All tables</option></select></label>
+      <label>Period<select id="period"><option value="all">Lifetime</option><option value="day">Day</option><option value="week">Week · Mon–Sun</option><option value="month">Month</option></select></label>
+      <label>Local date<input id="date" type="date"></label>
+    </div>
+    <div id="metrics"></div>
+    <h3>Penetration at observed shuffles</h3>
+    <div id="distribution"></div>
+    <p class="minor">Bins start at the label and span 10 percentage points. Incomplete sessions are excluded. Round timing covers first cards through the next open window.</p>
+    <div id="outcomes"></div>
+    <details><summary>Table rules over time</summary><ol id="changes"></ol></details>
+    <div class="row"><button id="csv">Export CSV</button><button id="json">Export JSON</button></div>
+    <p class="minor" id="exported" role="status"></p>
   </section>
 </main>
 <dialog id="verify">

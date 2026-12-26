@@ -1,3 +1,4 @@
+import { analytics } from './analytics.js';
 import { modes } from './guards.js';
 import { display } from './state.js';
 
@@ -102,6 +103,13 @@ function sessionReport(r) {
 
 export async function casinoFolders(call, onSite) {
   const folder = $('folder');
+  const refreshAnalytics = analytics(call);
+  let query = '';
+  $('search').oninput = () => {
+    query = $('search').value;
+    show(0);
+    reports(0);
+  };
   let active, generation, revision, page = 0, request = 0;
   let reportPage = 0;
   async function maintenance(action = 'list') {
@@ -126,7 +134,7 @@ export async function casinoFolders(call, onSite) {
     const host = folder.value;
     if (!host || !$('sessions').open) return;
     try {
-      const { rows, totals: t, count, more } = await call('sessions', { host, page });
+      const { rows, totals: t, count, more } = await call('sessions', { host, page, search:query });
       if (folder.value !== host) return;
       reportPage = page;
       $('prevReport').disabled = !page;
@@ -149,6 +157,8 @@ export async function casinoFolders(call, onSite) {
     $('history').hidden = $('sessions').hidden = !host;
     if ($('reports').dataset.host !== host) {
       $('reports').dataset.host = host;
+      query = $('search').value = '';
+      refreshAnalytics();
       $('maintenance').hidden = !host;
       $('backups').replaceChildren();
       setText('archiveResult','');
@@ -159,7 +169,7 @@ export async function casinoFolders(call, onSite) {
     }
     if (!host) return;
     try {
-      const result = await call('history', { host, page: nextPage });
+      const result = await call('history', { host, page: nextPage, search:query });
       if (id !== request) return;
       revision = result.revision;
       page = nextPage;
