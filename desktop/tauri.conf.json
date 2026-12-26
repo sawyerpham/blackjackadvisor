@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Blackjack Advisor",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "identifier": "local.blackjackadvisor.desktop",
   "build": { "frontendDist": "../ui" },
   "app": {
@@ -10,6 +10,14 @@
       { "create": false, "label": "main", "title": "Blackjack Advisor", "url": "auto.html", "width": 580, "height": 825, "minWidth": 400, "minHeight": 380 }
     ],
     "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'" }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/sawyerpham/blackjackadvisor/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUwRjg1QUYwNjMzODdDNzEKUldSeGZEaGo4RnI0NElQU0lYdDAvS2ljK21xZVdOMzVTenl4V3EwVDd0TEViODZJN0VlMHpUOXEK",
+      "requireSignedVersion": true,
+      "windows": { "installMode": "passive" }
+    }
   },
   "bundle": { "active": true, "targets": ["app"] }
 }

@@ -1,6 +1,6 @@
 {
   "name": "blackjack-advisor",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Blackjack hand advice from screen regions and shoe tracking from a websocket feed",
   "scripts": {

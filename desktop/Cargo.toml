@@ -1,13 +1,15 @@
 [package]
 name = "blackjack-advisor"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 default-run = "blackjack-advisor"
 
 [features]
-app = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]
+app = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol", "dep:tempfile", "dep:tauri-plugin-updater"]
 
 [dependencies]
+tempfile = { version = "3", optional = true }
+tauri-plugin-updater = { version = "2.14.1", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", optional = true }
