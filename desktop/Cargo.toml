@@ -5,6 +5,7 @@ edition = "2021"
 default-run = "blackjack-advisor"
 
 [features]
+update-test = ["app", "tauri/test"]
 app = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol", "dep:tempfile", "dep:tauri-plugin-updater"]
 
 [dependencies]

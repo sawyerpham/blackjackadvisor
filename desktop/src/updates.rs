@@ -227,3 +227,119 @@ mod tests {
         ));
     }
 }
+
+#[cfg(all(test, feature = "update-test"))]
+#[test]
+fn signed_package_lifecycle() -> Result<()> {
+    use serde_json::json;
+    use std::process::Command;
+    let temp = tempfile::tempdir_in(std::env::current_dir()?.join("target"))?;
+    let dir = temp.path();
+    let bundle = dir.join("Test.app");
+    let exe = bundle.join("Contents/MacOS/blackjack-advisor");
+    fs::create_dir_all(exe.parent().unwrap())?;
+    let file = if cfg!(windows) {
+        "Update-Windows-x64.exe"
+    } else {
+        "Update-macOS-arm64.app.tar.gz"
+    };
+    let payload = dir.join(file);
+    fs::copy(Path::new("target/release/updates").join(file), &payload)?;
+    let key = dir.join("test.key");
+    let signer = || {
+        let mut cmd = Command::new("node");
+        cmd.args(["../node_modules/@tauri-apps/cli/tauri.js", "signer"])
+            .env_remove("TAURI_SIGNING_PRIVATE_KEY")
+            .env_remove("TAURI_SIGNING_PRIVATE_KEY_PATH")
+            .env("TAURI_SIGNING_PRIVATE_KEY_PASSWORD", "")
+            .stdout(std::process::Stdio::null());
+        cmd
+    };
+    assert!(signer()
+        .args(["generate", "--ci", "-w"])
+        .arg(&key)
+        .status()?
+        .success());
+    assert!(signer()
+        .args(["sign", "--app-version", "99.0.0", "-f"])
+        .arg(&key)
+        .arg(&payload)
+        .status()?
+        .success());
+    let app = tauri::test::mock_builder()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .build(tauri::generate_context!())?;
+    let target = format!(
+        "{}-{}",
+        tauri_plugin_updater::target().unwrap(),
+        runtime::id()
+    );
+    let updater = app
+        .updater_builder()
+        .target(&target)
+        .executable_path(&exe)
+        .pubkey(fs::read_to_string(dir.join("test.key.pub"))?.trim())
+        .build()?;
+    let mut manifest = json!({
+        "version":"99.0.0",
+        "platforms":{(target):{
+            "url":format!("https://github.com/sawyerpham/blackjackadvisor/releases/download/v99.0.0/{file}"),
+            "signature":fs::read_to_string(dir.join(format!("{file}.sig")))?.trim()
+        }}
+    });
+    let update = updater.restore_update(manifest.clone())?.unwrap();
+    assert!(release_url(
+        update.download_url.as_str(),
+        &update.version,
+        true
+    ));
+    let mut bytes = fs::read(&payload)?;
+    update.verify(&bytes)?;
+    manifest["version"] = json!("99.0.1");
+    assert!(updater
+        .restore_update(manifest.clone())?
+        .unwrap()
+        .verify(&bytes)
+        .is_err());
+    manifest["version"] = json!("0.0.1");
+    assert!(updater.restore_update(manifest)?.is_none());
+    bytes[0] ^= 1;
+    assert!(update.verify(&bytes).is_err());
+    let state = Updates::new(dir, Some(Runtime::new(dir, dir)));
+    let stage = || -> io::Result<()> {
+        state.report(
+            String::new(),
+            false,
+            Some(Package {
+                update: update.clone(),
+                file: File::open(&payload)?,
+                compact: false,
+            }),
+        );
+        Ok(())
+    };
+    stage()?;
+    state.finish(|| false)?;
+    assert!(!exe.exists());
+    #[cfg(target_os = "macos")]
+    {
+        let bridge = Path::new(
+            "target/release/bundle/macos/Blackjack Advisor.app/Contents/Resources/bridge",
+        );
+        Runtime::new(bridge, dir).preserve()?;
+        stage()?;
+        state.finish(|| true)?;
+        assert!(exe.is_file());
+        assert!(Command::new("codesign")
+            .args(["--verify", "--strict"])
+            .arg(&bundle)
+            .status()?
+            .success());
+        assert!(Command::new(exe)
+            .arg("--self-test")
+            .env("BJ_TEST_RUNTIME", dir)
+            .status()?
+            .success());
+    }
+    Ok(())
+}
