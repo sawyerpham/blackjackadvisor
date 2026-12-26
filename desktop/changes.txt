@@ -1,1 +1,1 @@
-Saved region outlines, manual corrections, offline practice, persistent Auto limits, local analytics, backups and resumable updates. Test the system stop shortcut before enabling Auto.
+Clearer table setup. Take screenshot is now Freeze table view, and the instructions explain how to highlight cards and controls. Saved region positions still work.
