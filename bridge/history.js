@@ -28,7 +28,7 @@ function write(file, value) {
 
 function setup(input) {
   const keys = ['name', 'workflow', 'others', 'decks', 'peek', 'minimum', 'limit', 'rounds',
-    'budget', 'cut', 'confirm', 'cancel', 'seat', 'shuffle', 'light', 'hitSoft17',
+    'maxSplits','doubleRule','payout','resplitAces','drawAces','dependentSplits','budget', 'cut', 'confirm', 'cancel', 'seat', 'shuffle', 'light', 'hitSoft17',
     'doubleAfterSplit', 'lateSurrender', 'playAnyway', 'mode', 'maxBet', 'loss', 'profit',
     'floor', 'drawdown', 'minutes', 'streak', 'timeout', 'seconds', 'checkSeats', 'checkTotal',
     'queue', 'early', 'blocker', 'sidePrompt', 'shoeCounter', 'splitCheck', 'lightNumbers', 'precision', 'freeze', 'currency'];

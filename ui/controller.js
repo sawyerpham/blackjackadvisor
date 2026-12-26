@@ -24,7 +24,7 @@ function log(text) {
 function settings() {
   if (!form.reportValidity()) return;
   const s = options();
-  for (const k of ['decks', 'limit', 'rounds', 'budget', 'others', 'cut', 'timeout', 'freeze', 'precision', 'streak', 'minutes', 'seconds']) s[k] = Number(s[k]);
+  for (const k of ['decks', 'maxSplits', 'limit', 'rounds', 'budget', 'others', 'cut', 'timeout', 'freeze', 'precision', 'streak', 'minutes', 'seconds']) s[k] = Number(s[k]);
   if (s.mode === 'manual') {
     Object.assign(s, { limit: 1, minimum: 1, budget: 0, rounds: 0, cut: s.decks * 52 - 13 });
   }
@@ -46,6 +46,9 @@ function listProfiles({ profiles: local, legacy }) {
 
 function modeHelp() {
   const mode = form.elements.mode.value;
+  const european = form.elements.peek.value === 'european';
+  form.elements.lateSurrender.disabled = european;
+  if (european) form.elements.lateSurrender.checked = false;
   setText('modeHelp', {
     manual: 'Advice and counting only. No clicks or automated limits.',
     shadow: 'Record hypothetical bets and decisions on visible hands. No clicks.',

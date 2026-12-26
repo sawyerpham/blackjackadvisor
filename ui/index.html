@@ -128,7 +128,10 @@
         <label>Bet controls<select name="workflow"><option value="direct">Click chip to add</option><option value="spot">Select chip, then spot</option></select></label>
         <label>Other seats<select name="others"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option selected>6</option></select></label>
         <label>Decks<input name="decks" type="number" min="1" max="8" value="8" required></label>
-        <label>Dealer peek<select name="peek"><option value="ace">Ace only</option><option value="both">Ace and ten</option><option value="none">None</option></select></label>
+        <label>Dealer peek<select name="peek"><option value="ace">Ace only</option><option value="both">Ace and ten</option><option value="none">None</option><option value="european">European · no hole card</option></select></label>
+        <label>Blackjack payout<select name="payout"><option>3:2</option><option>6:5</option></select></label>
+        <label>Double on<select name="doubleRule"><option value="any">Any two</option><option value="hard9to11">Hard 9–11</option><option value="hard10or11">Hard 10–11</option><option value="hard9to11AndSoft">Hard 9–11 or soft</option><option value="none">Disabled</option></select></label>
+        <label>Maximum splits<select name="maxSplits"><option>0</option><option selected>1</option><option>2</option><option>3</option></select></label>
         <label>Minimum chip = 1 unit<input name="minimum" type="number" min="0.01" step="0.01" max="9999999" placeholder="e.g. 25" required></label>
         <label>Max opening units<input name="limit" type="number" min="1" max="12" required placeholder="1–12"></label>
         <label>Max hands bet<input name="rounds" type="number" min="1" max="100" required></label>
@@ -144,6 +147,9 @@
         <label><input type="checkbox" name="hitSoft17"> Hit soft 17</label>
         <label><input type="checkbox" name="doubleAfterSplit"> Double after split</label>
         <label><input type="checkbox" name="lateSurrender"> Late surrender</label>
+        <label><input type="checkbox" name="resplitAces"> Resplit aces</label>
+        <label><input type="checkbox" name="drawAces"> Hit split aces</label>
+        <label><input type="checkbox" name="dependentSplits"> Exact dependent splits · slower</label>
         <label><input type="checkbox" name="playAnyway"> Play anyway · 1u floor</label>
       </div>
       <p id="modeHelp" class="minor"></p>
@@ -176,7 +182,7 @@
           <label><input name="splitCheck" type="checkbox"> Verify split highlight on handoff</label>
         </div>
       </details>
-      <p class="minor" id="betHelp">Count estimates assume a fresh standard shoe and a fixed table layout. The existing edge ramp uses multiples of the minimum. By default it skips OUT and LEAVE. Budget includes doubles and splits. A split hands control back to you. Uncheck active seat for simultaneous play. For early choices keep it checked and mark the early prompt.</p>
+      <p class="minor" id="betHelp">The shoe edge is an estimate using a fixed baseline. Hand EV uses the configured rules. Exact splits stop after 3 seconds if unfinished. Count estimates assume a fresh standard shoe and a fixed table layout. The existing edge ramp uses multiples of the minimum. By default it skips OUT and LEAVE. Budget includes doubles and splits. A split hands control back to you. Uncheck active seat for simultaneous play. For early choices keep it checked and mark the early prompt.</p>
       <div class="row"><button id="configure">Use setup</button><button id="save" type="button">Save settings locally</button>
         <button id="simulate" type="button">Test with generated hands</button></div>
       <div id="diagnostic" class="minor" role="status"></div>

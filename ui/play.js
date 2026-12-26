@@ -21,7 +21,7 @@ const PLAY_LABEL = { hit: 'HIT', stand: 'STAND', double: 'DOUBLE', split: 'SPLIT
 /** Return a short explanation of the recommended play using the decision margin. */
 function playReason(p) {
   if (p.action === 'bust') return 'over 21 — the hand is done';
-  if (p.isBlackjack) return 'pays 3:2 — nothing to decide';
+  if (p.isBlackjack) return 'Pays ' + (p.payout || '3:2') + ' · no decision';
   const m = p.margin || 0;
   return m < 0.005
     ? `barely better than the alternative (+${(m * 100).toFixed(2)}% of your bet) — close call`
@@ -53,7 +53,7 @@ function renderPlay(p) {
   setText($('playaction'), p.isBlackjack ? 'BLACKJACK' : (PLAY_LABEL[p.action] || p.action));
   $('playaction').className = p.isBlackjack ? 'p-bj' : 'p-' + p.action;
 
-  setText($('playwhy'), playReason(p));
+  setText($('playwhy'), playReason(p) + ' · Hand EV in units' + (p.splitModel ? ' · ' + p.splitModel : ''));
 
   setHTML('playev', Object.entries(p.ev)
     .sort((a, b) => b[1] - a[1])

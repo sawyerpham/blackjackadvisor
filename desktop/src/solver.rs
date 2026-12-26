@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +27,7 @@ pub struct Solver {
     das: bool,
     resplit_aces: bool,
     draw_aces: bool,
+    restriction: String,
 }
 
 impl Default for Solver {
@@ -40,6 +42,7 @@ impl Default for Solver {
             das: false,
             resplit_aces: false,
             draw_aces: false,
+            restriction: String::new(),
         }
     }
 }
@@ -190,6 +193,18 @@ impl Solver {
         }
     }
 
+    fn can_double(&self, hand: Hand) -> bool {
+        let total = hand.total();
+        let soft = total != hand.low;
+        match self.restriction.as_str() {
+            "any" => true,
+            "hard9to11" => !soft && (9..=11).contains(&total),
+            "hard10or11" => !soft && (10..=11).contains(&total),
+            "hard9to11AndSoft" => soft || (9..=11).contains(&total),
+            _ => false,
+        }
+    }
+
     fn pair(&mut self, rank: usize, left: u16, removed: u64, resplits: u8) -> f64 {
         let mut ev = 0.;
         for i in 0..10 {
@@ -209,7 +224,7 @@ impl Solver {
                 self.stand(hand, left - 1, key, self.exclude)
             } else {
                 let play = self.play(hand, left - 1, key, self.exclude);
-                if self.das {
+                if self.das && self.can_double(hand) {
                     play.max(self.hit(hand, left - 1, key, self.exclude, true))
                 } else {
                     play
@@ -245,10 +260,16 @@ impl Solver {
         let left = self.shoe.iter().sum::<u16>();
         let bust = self.outcomes(left, 0, NONE)[5];
         let two = cards.len() == 2;
-        if two && total == 21 {
+        if two && total == 21 && pos.splits_taken == 0 {
+            let pays = rules["blackjackPays"].as_f64().unwrap_or(1.5);
+            let push = if rules["european"] == true && [0, 9].contains(&self.up) {
+                self.shoe[9 - self.up] as f64 / left.max(1) as f64
+            } else {
+                0.
+            };
             return Ok(
                 json!({"total":total,"dealerBust":bust,"best":"stand","isBlackjack":true,
-                "ev":{"stand":rules["blackjackPays"].as_f64().unwrap_or(1.5)}}),
+                "ev":{"stand":pays * (1. - push)}}),
             );
         }
         self.exclude = if rules["dealerPeeks"] == true
@@ -268,14 +289,17 @@ impl Solver {
             ("stand", self.stand(h, left, 0, NONE)),
             ("hit", self.hit(h, left, 0, NONE, false)),
         ];
-        let soft = total != h.low;
-        let double = match rules["doubleDownRestriction"].as_str().unwrap_or("any") {
-            "any" => true,
-            "hard9to11" => !soft && (9..=11).contains(&total),
-            "hard10or11" => !soft && (10..=11).contains(&total),
-            "hard9to11AndSoft" => soft || (9..=11).contains(&total),
-            _ => return Err("Invalid double rule".into()),
-        };
+        self.restriction = rules["doubleDownRestriction"]
+            .as_str()
+            .unwrap_or("any")
+            .to_owned();
+        if !matches!(
+            self.restriction.as_str(),
+            "any" | "hard9to11" | "hard10or11" | "hard9to11AndSoft" | "none"
+        ) {
+            return Err("Invalid double rule".into());
+        }
+        let double = self.can_double(h);
         if two && rules["allowDoubleDown"] == true && double {
             values.push((
                 "double",
@@ -283,19 +307,21 @@ impl Solver {
             ));
         }
         if two && index(&cards[0])? == index(&cards[1])? && splits > pos.splits_taken as u64 {
-            values.push((
-                "split",
-                (1. - p)
-                    * self.pair(
-                        index(&cards[0])?,
-                        left,
-                        0,
-                        splits as u8 - pos.splits_taken - 1,
-                    )
-                    - p,
-            ));
+            let rank = index(&cards[0])?;
+            let remaining = splits as u8 - pos.splits_taken - 1;
+            let value = if rules["dependentSplits"] == true {
+                let mut tree = SplitTree {
+                    rank,
+                    cache: HashMap::new(),
+                    started: std::time::Instant::now(),
+                };
+                tree.next(self, left, 0, 2, remaining)?
+            } else {
+                self.pair(rank, left, 0, remaining)
+            };
+            values.push(("split", (1. - p) * value - p));
         }
-        if two && rules["lateSurrender"] == true {
+        if two && rules["lateSurrender"] == true && rules["european"] != true {
             values.push(("surrender", -0.5));
         }
         let mut best = values[0];
@@ -307,5 +333,92 @@ impl Solver {
             }
         }
         Ok(json!({"best":best.0,"ev":ev,"isBlackjack":false,"total":total,"dealerBust":bust}))
+    }
+}
+
+struct SplitTree {
+    started: std::time::Instant,
+    rank: usize,
+    cache: HashMap<(u64, u8, u8, bool), f64>,
+}
+
+impl SplitTree {
+    /// Continue the pending split hands with the cards actually left by prior hands and a shared resplit allowance.
+    fn next(
+        &mut self,
+        solver: &mut Solver,
+        left: u16,
+        removed: u64,
+        pending: u8,
+        spare: u8,
+    ) -> Result<f64, String> {
+        if pending == 0 {
+            return Ok(0.);
+        }
+        let hand = Hand {
+            low: self.rank + 1,
+            ace: self.rank == 0,
+        };
+        self.branch(solver, hand, left, removed, pending - 1, spare, false)
+    }
+
+    /// Value a forced first draw or an optional hit, conditioning each draw on the dealer peek.
+    fn branch(
+        &mut self,
+        s: &mut Solver,
+        h: Hand,
+        left: u16,
+        removed: u64,
+        waiting: u8,
+        spare: u8,
+        double: bool,
+    ) -> Result<f64, String> {
+        let key = (h.key(removed, s.exclude), waiting, spare, double);
+        if let Some(v) = self.cache.get(&key) {
+            return Ok(*v);
+        }
+        if self.cache.len() > 600_000 || left <= 1 || self.started.elapsed().as_secs() >= 3 {
+            return Err("Dependent split exceeds the analysis limit. No action selected.".into());
+        }
+        let first = h.low == self.rank + 1;
+        let mut ev = 0.;
+        for i in 0..10 {
+            let n = s.shoe[i];
+            if n == 0 {
+                continue;
+            }
+            let probability = if s.exclude == NONE {
+                n as f64 / left as f64
+            } else {
+                let available = left - s.shoe[s.exclude];
+                if available == 0 {
+                    return Err("No possible dealer hole card".into());
+                }
+                n as f64 * (available - u16::from(i != s.exclude)) as f64
+                    / (available as f64 * (left - 1) as f64)
+            };
+            if probability == 0. {
+                continue;
+            }
+            s.shoe[i] -= 1;
+            let hand = h.add(i);
+            let rem = removed + draw(i);
+            let future = self.next(s, left - 1, rem, waiting, spare)?;
+            let mut best =
+                future + (if double { 2. } else { 1. }) * s.stand(hand, left - 1, rem, s.exclude);
+            if !double && hand.total() < 21 && (self.rank != 0 || s.draw_aces) {
+                best = best.max(self.branch(s, hand, left - 1, rem, waiting, spare, false)?);
+                if first && s.das && s.can_double(hand) {
+                    best = best.max(self.branch(s, hand, left - 1, rem, waiting, spare, true)?);
+                }
+            }
+            if first && i == self.rank && spare > 0 && (i != 0 || s.resplit_aces) {
+                best = best.max(self.next(s, left - 1, rem, waiting + 2, spare - 1)?);
+            }
+            s.shoe[i] += 1;
+            ev += probability * best;
+        }
+        self.cache.insert(key, ev);
+        Ok(ev)
     }
 }

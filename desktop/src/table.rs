@@ -106,7 +106,10 @@ pub fn score(solver: &mut Solver, input: Read) -> Result<Value, String> {
         shoe,
         splits_taken: 0,
         rules: json!({"hitSoft17":cfg["hitSoft17"],"dealerPeeks":peek,"doubleAfterSplit":cfg["doubleAfterSplit"],
-        "lateSurrender":cfg["lateSurrender"],"maxSplits":1,"allowDoubleDown":true}),
+        "lateSurrender":cfg["lateSurrender"],"maxSplits":cfg["maxSplits"].as_u64().unwrap_or(1),
+        "allowDoubleDown":cfg["doubleRule"] != "none", "doubleDownRestriction":cfg["doubleRule"],
+        "blackjackPays":if cfg["payout"] == "6:5" {1.2} else {1.5}, "european":cfg["peek"]=="european",
+        "allowResplitAces":cfg["resplitAces"], "allowDrawAfterSplitAces":cfg["drawAces"], "dependentSplits":cfg["dependentSplits"]}),
     };
     let result = solver.evaluate(&pos)?;
     stats["total"] = result["total"].clone();
@@ -126,7 +129,8 @@ pub fn score(solver: &mut Solver, input: Read) -> Result<Value, String> {
     stats["play"] = if result["total"].as_u64().unwrap_or(0) > 21 {
         json!({"action":"bust","ev":{},"margin":0,"thinking":false,"isBlackjack":false})
     } else {
-        json!({"action":best,"ev":ev,"margin":value-second,"thinking":false,"isBlackjack":result["isBlackjack"]})
+        json!({"action":best,"ev":ev,"margin":value-second,"thinking":false,"isBlackjack":result["isBlackjack"], "payout":cfg["payout"],
+            "splitModel": if ev["split"].is_null() {""} else if cfg["dependentSplits"] == true {"Dependent split"} else {"Approximate split"}})
     };
     Ok(stats)
 }

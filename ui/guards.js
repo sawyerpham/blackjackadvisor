@@ -110,7 +110,7 @@ export class Limits {
     let expected;
     if (action === 'surrender') expected = -stake / 2;
     else if (dealerNatural) expected = natural ? 0 : -stake;
-    else if (natural) expected = stake * 1.5;
+    else if (natural) expected = stake * (this.cfg.payout === '6:5' ? 1.2 : 1.5);
     else if (p > 21) expected = -stake;
     else if (d > 21 || p > d) expected = stake;
     else expected = p === d ? 0 : -stake;

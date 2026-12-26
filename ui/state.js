@@ -24,6 +24,8 @@ export function targets(cfg) {
   if (cfg.mode === 'play') {
     for (const id of ['chip','selected','spot','confirm','cancel']) delete buttons[id];
   }
+  if (cfg.maxSplits === 0) delete buttons.split;
+  if (cfg.doubleRule === 'none') delete buttons.double;
   return { hands, buttons };
 }
 
