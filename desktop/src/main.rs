@@ -1,3 +1,4 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 use blackjack_advisor::{recognition::Reader, solver::Solver, table};
 use serde_json::{json, Value};
 use std::{
@@ -32,16 +33,32 @@ impl Bridge {
             app.path().app_data_dir()?
         };
         let mut cmd = if packaged {
-            let mut cmd = Command::new(root.join("node"));
-            cmd.env("BJ_STOP", root.join("auto-stop"));
+            let mut cmd = Command::new(root.join(if cfg!(windows) { "node.exe" } else { "node" }));
+            cmd.env(
+                "BJ_STOP",
+                root.join(if cfg!(windows) {
+                    "auto-stop.exe"
+                } else {
+                    "auto-stop"
+                }),
+            );
             cmd.env(
                 "BJ_CHROMIUM",
-                root.join("Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"),
+                root.join(if cfg!(windows) {
+                    "chromium/chrome.exe"
+                } else {
+                    "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+                }),
             );
             cmd
         } else {
             Command::new("node")
         };
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
         cmd.current_dir(&root)
             .arg("tools/table-bridge.js")
             .arg(data);
@@ -109,11 +126,24 @@ async fn control(app: tauri::AppHandle, command: Value) -> Result<Value, String>
 
 #[tauri::command]
 async fn initialize(app: tauri::AppHandle, window: WebviewWindow) -> Result<bool, String> {
+    #[cfg(not(windows))]
+    let layout_request = json!({"op":"layout"});
+    #[cfg(windows)]
+    let layout_request = {
+        let primary = window.primary_monitor().map_err(|e| e.to_string())?;
+        let monitors = window.available_monitors().map_err(|e|e.to_string())?.into_iter().map(|m|{
+            let area=m.work_area();
+            json!({"primary":primary.as_ref().is_some_and(|p|p.position()==m.position()),
+                "x":m.position().x,"y":m.position().y,"scale":m.scale_factor(),
+                "left":area.position.x,"top":area.position.y,"width":area.size.width,"height":area.size.height})
+        }).collect::<Vec<_>>();
+        json!({"op":"layout","monitors":monitors})
+    };
     let (test, layout) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
         let state = app.state::<Desktop>();
         let mut bridge = state.bridge.lock().map_err(|_| "Table unavailable")?;
         bridge.request(json!({"op":"stop","reason":"layout"}))?;
-        Ok((state.test, bridge.request(json!({"op":"layout"}))?))
+        Ok((state.test, bridge.request(layout_request)?))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -123,8 +153,20 @@ async fn initialize(app: tauri::AppHandle, window: WebviewWindow) -> Result<bool
         layout["width"].as_f64(),
         layout["height"].as_f64(),
     ) {
-        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
-        let _ = window.set_size(tauri::LogicalSize::new(w, h));
+        #[cfg(not(windows))]
+        {
+            let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+            let _ = window.set_size(tauri::LogicalSize::new(w, h));
+        }
+        #[cfg(windows)]
+        {
+            let _ = window.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+            if let (Ok(frame), Ok(content)) = (window.outer_size(), window.inner_size()) {
+                let width = (w as u32).saturating_sub(frame.width.saturating_sub(content.width));
+                let height = (h as u32).saturating_sub(frame.height.saturating_sub(content.height));
+                let _ = window.set_size(tauri::PhysicalSize::new(width, height));
+            }
+        }
     }
     Ok(test)
 }

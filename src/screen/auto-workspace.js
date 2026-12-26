@@ -1,13 +1,29 @@
 import { placeWindow } from '../util/screen.js';
 
-/**
- * Convert Chromium's usable display bounds and the monitor preference into separate
- * table and controller rectangles. Return null when the display is unavailable.
- */
-export function autoLayout(screens, monitor) {
-  const screen = monitor === 'secondary' ? screens.find(s => !s.isPrimary)
+export function selectDisplay(screens, monitor) {
+  return monitor === 'secondary' ? screens.find(s => !s.isPrimary)
     : monitor === 'primary' ? screens.find(s => s.isPrimary)
     : /^\d+$/.test(monitor) ? screens[Number(monitor)] : null;
+}
+
+/** Match Chromium's work area to a physical monitor and scale only offsets within that monitor. */
+export function physicalController(screen, rect, monitors) {
+  const { availWidth, availHeight, devicePixelRatio: scale } = screen;
+  const candidates = monitors.filter(m => m.primary === screen.isPrimary &&
+    Math.abs(m.scale - scale) < 0.01 && Math.abs(m.width - availWidth * scale) <= 3 &&
+    Math.abs(m.height - availHeight * scale) <= 3);
+  if (!candidates.length) return null;
+  const distance = m => Math.hypot(m.x - screen.left, m.y - screen.top);
+  const target = candidates.sort((a, b) => distance(a) - distance(b))[0];
+  if (candidates.length > 1 && distance(target) === distance(candidates[1])) return null;
+  const dx = Math.round((rect.left - screen.availLeft) * scale);
+  const dy = Math.round((rect.top - screen.availTop) * scale);
+  return { left: target.left + dx, top: target.top + dy, width: target.width - dx, height: target.height - dy };
+}
+
+/** Split a usable display into table and controller windows before calibration. */
+export function autoLayout(screens, monitor) {
+  const screen = selectDisplay(screens, monitor);
   if (!screen) return null;
   const { availLeft: left, availTop: top, availWidth: width, availHeight: height } = screen;
   if (![left, top, width, height].every(Number.isInteger) || width < 640 || height < 480) return null;
