@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
-import { evaluate, availableActions, freshShoe, rankIndex } from '../vendor/blackjack-engine.ts';
+import { evaluate, availableActions } from '../src/engine/evaluate.js';
+import { freshShoe, rankIndex } from '../vendor/blackjack-engine.ts';
 import { rulesForUpcard, rulesForSplit, rulesForPosition } from '../src/engine/play.js';
 import { dealerOutcomes, evStand } from '../src/engine/dealer.js';
 import config from '../src/config.js';

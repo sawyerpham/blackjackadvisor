@@ -12,14 +12,17 @@
     "overnight": "node tools/capture.js --overnight",
     "analyze": "node tools/analyze.js data/feed-*.ndjson",
     "rate": "node tools/rate.js data/feed-*.ndjson",
-    "test": "node test/selftest.js && node test/evtest.js && node test/dealertest.js && node test/playtest.js && node test/sidebettest.js && node test/gradetest.js && node test/screentest.js",
+    "test": "node test/selftest.js && node test/evtest.js && node test/dealertest.js && node test/playtest.js && node test/engine-public.js && node test/engine-parity.js && node test/sidebettest.js && node test/gradetest.js && node test/screentest.js",
     "postinstall": "playwright install msedge || true",
     "live": "node src/server.js --record",
     "test:screen": "node test/screenbrowser.js",
     "auto": "node tools/auto.js",
-    "test:auto": "node test/autotest.js && node test/autoguards.js && node test/autohistory.js && node test/autobrowser.js"
+    "test:auto": "node test/autotest.js && node test/autoguards.js && node test/autohistory.js && node test/autobrowser.js",
+    "test:engine": "node test/engine-public.js && node test/engine-parity.js --full",
+    "build:engine": "node src/engine/wasm.js"
   },
   "dependencies": {
+    "assemblyscript": "0.28.21",
     "playwright": "^1.49.0"
   }
 }

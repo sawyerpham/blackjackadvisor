@@ -1,5 +1,5 @@
 import { parentPort } from 'node:worker_threads';
-import { evaluate } from '../../vendor/blackjack-engine.ts';
+import { evaluate } from './evaluate.js';
 
 parentPort.on('message', ({ id, player, dealerUp, shoe, rules, splitsTaken }) => {
   try {
