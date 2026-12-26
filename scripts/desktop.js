@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { applePublisher, windowsPublisher } from './publisher.js';
 import { chromium } from 'playwright';
 import { ROOT, fromRoot } from '../bridge/paths.js';
 
@@ -77,6 +78,7 @@ function testShortcut(file) {
 /** Bundle a pinned Windows runtime, the isolated browser and the shortcut helper in a per-user installer. */
 async function buildWindows() {
   if (process.arch !== 'x64') throw new Error('Use x64 Node to build the Windows installer.');
+  const publisher = windowsPublisher(run,process.env.BJ_CERT_THUMBPRINT);
   const runtime = path.join(cwd, 'runtime/windows');
   run(process.execPath, [process.env.npm_execpath, 'ci', '--ignore-scripts'], runtime);
   const chrome = chromium.executablePath();
@@ -92,6 +94,7 @@ async function buildWindows() {
     if (!license.ok) throw new Error('Cannot include Node license for ' + version);
     fs.writeFileSync(path.join(dir, 'NODE-LICENSE'), await license.text());
     copy(path.join(release, 'auto-stop.exe'), path.join(bridge, 'auto-stop.exe'));
+    publisher?.sign(path.join(bridge,'auto-stop.exe'));
     copy(path.join(release, binary), path.join(stage, binary));
     const files = fs.readdirSync(bridge, { recursive: true }).filter(file => fs.statSync(path.join(bridge, file)).isFile());
     fs.writeFileSync(path.join(release, 'bridge-files.json'), JSON.stringify(files.map(file => ({
@@ -102,10 +105,11 @@ async function buildWindows() {
     const resources = { [path.relative(cwd,bridge).replaceAll('\\','/') + '/']: 'bridge/' };
     function installer(name) {
       run(process.execPath, [fromRoot('node_modules/@tauri-apps/cli/tauri.js'), 'bundle', '--ci',
-        '--bundles', 'nsis', '--features', 'app', '--config', JSON.stringify({ bundle: { resources } })]);
+        '--bundles', 'nsis', '--features', 'app', '--config', JSON.stringify({ bundle: { resources,windows:publisher?.config } })]);
       const nsis = path.join(release, 'bundle/nsis');
       const files = fs.readdirSync(nsis).filter(file => file.endsWith('_' + appVersion + '_x64-setup.exe'));
       if (files.length !== 1) throw new Error('Expected one installer for ' + appVersion);
+      publisher?.verify(path.join(nsis,files[0]));
       copy(path.join(nsis, files[0]), path.join(updates, name));
     }
     await move(dir, path.join(stage, 'runtime'));
@@ -119,6 +123,7 @@ async function buildWindows() {
 /** Package and verify the local Apple Silicon application without copying account data or the user's configuration. */
 function buildBundle() {
   if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('Bundling currently supports Apple Silicon Macs.');
+  const publisher = applePublisher(run,process.env.BJ_APPLE_IDENTITY,process.env.BJ_NOTARY_PROFILE);
   const runtime = path.join(cwd, 'runtime/macos/node_modules/node-bin-darwin-arm64');
   if (!fs.existsSync(path.join(runtime, 'bin/node'))) run('npm', ['ci','--ignore-scripts'], path.join(cwd,'runtime/macos'));
   if (!fs.existsSync(chromium.executablePath())) run(process.execPath, [fromRoot('node_modules/playwright/cli.js'), 'install','chromium']);
@@ -159,8 +164,10 @@ function buildBundle() {
 <key>CFBundleIconFile</key><string>Advisor</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>`);
+    publisher?.prepare(bridge);
     function archive(file) {
-      run('codesign', ['--force','--sign','-',app]);
+      if (publisher) publisher.notarize(app,stage);
+      else run('codesign', ['--force','--sign','-',app]);
       run('codesign', ['--verify','--strict',app]);
       checkPackage(exe, stage);
       execFileSync('/usr/bin/tar', ['-czf', path.join(updates, file), '-C', stage, name], {
@@ -168,10 +175,16 @@ function buildBundle() {
       });
     }
     archive('Blackjack-Advisor-arm64.app.tar.gz');
+    if (publisher) run('ditto',[app,path.join(stage,'signed.app')]);
     fs.renameSync(dir, path.join(stage, 'runtime'));
     archive('Update-macOS-arm64.app.tar.gz');
-    fs.renameSync(path.join(stage, 'runtime'), dir);
-    run('codesign', ['--force','--sign','-',app]);
+    if (publisher) {
+      fs.renameSync(app,path.join(stage,'compact.app'));
+      fs.renameSync(path.join(stage,'signed.app'),app);
+    } else {
+      fs.renameSync(path.join(stage, 'runtime'), dir);
+      run('codesign', ['--force','--sign','-',app]);
+    }
     run('codesign', ['--verify','--strict',app]);
     const dest = path.join(output,name);
     if (fs.existsSync(dest)) fs.renameSync(dest,path.join(stage,'previous.app'));
