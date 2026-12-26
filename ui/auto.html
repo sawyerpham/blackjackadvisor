@@ -51,6 +51,19 @@
   #records ol { padding-left:22px; line-height:1.75; }
   #records .amount { color:#86dfbb; }
   #historyError { color:#ffb0b0; }
+  #verify { max-width:min(420px,90vw); background:var(--panel); color:var(--ink); border:1px solid #455675; border-radius:12px; }
+  #verify::backdrop { background:#000a; }
+  #question { white-space:pre-line; line-height:1.65; }
+  @media (max-width:560px) {
+    body { padding:8px; }
+    main { gap:8px; }
+    .panel { padding:11px; }
+    h1 { font-size:17px; }
+    header,.row { gap:7px; }
+    #playrow { gap:8px; }
+    #playaction { width:100%; font-size:26px; }
+    #folder { max-width:100%; }
+  }
   [hidden] { display:none !important; }
 </style>
 </head>
@@ -66,9 +79,10 @@
       <button id="undo" disabled>Cancel / undo once</button>
       <span id="host" class="muted"></span>
     </div>
-    <p id="message" role="status">Open the game in the separate table window. Set rules and capture the controls before watching.</p>
+    <p id="message" role="status">Open the game in the table window. Finish arranging both windows before capture. You can use other apps while the table stays visible.</p>
     <div class="minor" id="health"></div>
     <div class="minor" id="risk"></div>
+    <div class="minor" id="shortcut"></div>
     <p id="stats"></p><div id="hands"></div>
     <div id="playrow" style="display:none"></div>
     <ul id="log" class="minor"></ul>
@@ -178,6 +192,13 @@
     <button id="clear">Forget screenshots</button>
   </section>
 </main>
+<dialog id="verify">
+  <form method="dialog">
+    <h2>Confirm table action</h2>
+    <p id="question"></p>
+    <div class="row"><button value="no" autofocus>Go back</button><button value="yes">Confirm</button></div>
+  </form>
+</dialog>
 <script src="/play.js"></script>
 <script type="module" src="/auto.js"></script>
 </body>

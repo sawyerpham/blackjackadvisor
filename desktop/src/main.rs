@@ -1,0 +1,210 @@
+use blackjack_advisor::{recognition::Reader, solver::Solver, table};
+use serde_json::{json, Value};
+use std::{
+    io::{BufRead, BufReader, Write},
+    path::PathBuf,
+    process::{Child, ChildStdout, Command, Stdio},
+    sync::Mutex,
+};
+use tauri::{
+    ipc::{InvokeBody, Request},
+    Manager, State, WebviewWindow, WebviewWindowBuilder,
+};
+
+struct Bridge {
+    process: Child,
+    output: BufReader<ChildStdout>,
+}
+
+impl Bridge {
+    /// Start a private Chromium helper, selecting the packaged runtime or the checkout.
+    fn launch(app: &tauri::App, test: bool) -> Result<Self, Box<dyn std::error::Error>> {
+        let resources = app.path().resource_dir()?.join("bridge");
+        let packaged = resources.join("tools/table-bridge.js").is_file();
+        let root = if packaged {
+            resources
+        } else {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+        };
+        let data = if test {
+            std::env::temp_dir().join(format!("bj-desktop-test-{}", std::process::id()))
+        } else {
+            app.path().app_data_dir()?
+        };
+        let mut cmd = if packaged {
+            let mut cmd = Command::new(root.join("node"));
+            cmd.env("BJ_STOP", root.join("auto-stop"));
+            cmd.env(
+                "BJ_CHROMIUM",
+                root.join("Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"),
+            );
+            cmd
+        } else {
+            Command::new("node")
+        };
+        cmd.current_dir(&root)
+            .arg("tools/table-bridge.js")
+            .arg(data);
+        if test {
+            cmd.arg("--self-test");
+        }
+        let mut process = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+        let output = BufReader::new(process.stdout.take().ok_or("Missing table output")?);
+        Ok(Self { process, output })
+    }
+
+    fn request(&mut self, cmd: Value) -> Result<Value, String> {
+        let input = self.process.stdin.as_mut().ok_or("Table closed")?;
+        writeln!(input, "{}", cmd).map_err(|_| "Table disconnected")?;
+        let mut line = String::new();
+        if self
+            .output
+            .read_line(&mut line)
+            .map_err(|_| "Table disconnected")?
+            == 0
+        {
+            return Err("Table unavailable. Restart Blackjack Advisor.".into());
+        }
+        let reply: Value =
+            serde_json::from_str(&line).map_err(|_| "Invalid response from table")?;
+        if let Some(error) = reply["error"].as_str() {
+            return Err(error.into());
+        }
+        Ok(reply["result"].clone())
+    }
+}
+
+struct Desktop {
+    bridge: Mutex<Bridge>,
+    reader: Mutex<Reader>,
+    solver: Mutex<Solver>,
+    test: bool,
+}
+
+#[tauri::command]
+async fn control(app: tauri::AppHandle, command: Value) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Desktop>();
+        match command["op"].as_str() {
+            Some("score") => {
+                let input = serde_json::from_value(command).map_err(|e| e.to_string())?;
+                let mut solver = state.solver.lock().map_err(|_| "Solver unavailable")?;
+                table::score(&mut solver, input)
+            }
+            Some("next") => {
+                let input = serde_json::from_value(command).map_err(|e| e.to_string())?;
+                Ok(json!(table::next(input)))
+            }
+            Some("layout") => Err("Reserved command".into()),
+            _ => state
+                .bridge
+                .lock()
+                .map_err(|_| "Table unavailable")?
+                .request(command),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn initialize(app: tauri::AppHandle, window: WebviewWindow) -> Result<bool, String> {
+    let (test, layout) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        let state = app.state::<Desktop>();
+        let mut bridge = state.bridge.lock().map_err(|_| "Table unavailable")?;
+        bridge.request(json!({"op":"stop","reason":"layout"}))?;
+        Ok((state.test, bridge.request(json!({"op":"layout"}))?))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if let (Some(x), Some(y), Some(w), Some(h)) = (
+        layout["left"].as_f64(),
+        layout["top"].as_f64(),
+        layout["width"].as_f64(),
+        layout["height"].as_f64(),
+    ) {
+        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+        let _ = window.set_size(tauri::LogicalSize::new(w, h));
+    }
+    Ok(test)
+}
+
+#[tauri::command]
+fn train(state: State<Desktop>, request: Request<'_>) -> Result<(), String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Invalid font data".into());
+    };
+    state
+        .reader
+        .lock()
+        .map_err(|_| "Reader unavailable")?
+        .train(bytes)
+}
+
+#[tauri::command]
+fn recognize(state: State<Desktop>, request: Request<'_>) -> Result<Vec<Vec<String>>, String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Invalid rank data".into());
+    };
+    state
+        .reader
+        .lock()
+        .map_err(|_| "Reader unavailable")?
+        .read(bytes)
+}
+
+#[tauri::command]
+fn checked(app: tauri::AppHandle, error: String) {
+    if app.state::<Desktop>().test {
+        if error.is_empty() {
+            println!("PASS — desktop controller, table, rank reader, counts, advice and action selection.");
+            app.exit(0);
+        } else {
+            eprintln!("Desktop check failed: {error}");
+            app.exit(1);
+        }
+    }
+}
+
+fn main() {
+    let test = std::env::args().any(|s| s == "--self-test");
+    tauri::Builder::default()
+        .setup(move |app| {
+            let bridge = Bridge::launch(app, test)?;
+            app.manage(Desktop {
+                bridge: Mutex::new(bridge),
+                reader: Mutex::default(),
+                solver: Mutex::default(),
+                test,
+            });
+            WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .on_navigation(|url| {
+                    matches!(
+                        (url.scheme(), url.host_str()),
+                        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
+                    ) && url.path() == "/auto.html"
+                })
+                .visible(!test)
+                .build()?;
+            if test {
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    eprintln!("Desktop check timed out");
+                    std::process::exit(1);
+                });
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            control, initialize, train, recognize, checked
+        ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                if let Ok(mut bridge) = window.state::<Desktop>().bridge.lock() {
+                    bridge.process.stdin.take();
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("Unable to launch Blackjack Advisor");
+}

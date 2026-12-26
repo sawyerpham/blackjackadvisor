@@ -19,6 +19,16 @@ function listenForTakeover() {
  * the launcher.
  */
 export async function connectTable(controller, table, dashboardURL, directory = fromRoot('data')) {
+  const transport = await tableTransport(table, directory, controller);
+  await controller.exposeBinding('tableControl', ({ frame }, command) => {
+    if (frame !== controller.mainFrame() || frame.url() !== dashboardURL) throw new Error('Invalid controller.');
+    return transport.dispatch(command);
+  });
+  return transport.kill;
+}
+
+/** Bind the safety state and history to one table for the browser or the private desktop pipe. */
+export async function tableTransport(table, directory, controller = null) {
   const history = new AutoHistory(directory);
   const site = () => table.isClosed() ? '' : casinoHost(table.url());
   let generation = 0, serial = 0, last, safety, release, pendingPointer, reason, allowInput = false;
@@ -51,7 +61,7 @@ export async function connectTable(controller, table, dashboardURL, directory = 
   });
   await table.addInitScript(listenForTakeover);
   await Promise.all(table.frames().map(f => f.evaluate(listenForTakeover)));
-  for (const page of [table, controller]) {
+  for (const page of [table, controller].filter(Boolean)) {
     page.on('framenavigated', f => { if (f === page.mainFrame()) stop('navigation', true); });
     page.on('close', () => stop('closed', true));
     page.on('crash', () => stop('crash', true));
@@ -76,8 +86,7 @@ export async function connectTable(controller, table, dashboardURL, directory = 
     return state.size;
   }
 
-  await controller.exposeBinding('tableControl', async ({ frame }, command) => {
-    if (frame !== controller.mainFrame() || frame.url() !== dashboardURL) throw new Error('Invalid controller.');
+  async function dispatch(command) {
     const host = site(), op = command.op;
     if (op === 'site') return { host, generation, revision: history.revision, storageError, reason };
     if (op === 'library') return history.library(host);
@@ -190,6 +199,6 @@ export async function connectTable(controller, table, dashboardURL, directory = 
       }
       throw err;
     }
-  });
-  return () => { if (safety || arming) stop('kill'); };
+  }
+  return { dispatch, kill: () => { if (safety || arming || history.session) stop('kill'); } };
 }

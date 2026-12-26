@@ -157,6 +157,7 @@ export async function casinoFolders(call, onSite) {
   async function update() {
     try {
       const site = await call('site');
+      if (site.shortcut) setText('shortcut', site.shortcut);
       if (site.storageError) setText('historyError', 'History write failed. Check disk space and restart Auto.');
       if (site.generation !== generation || active !== site.host) {
         const library = await call('library');

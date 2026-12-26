@@ -164,3 +164,16 @@ export function createReader() {
     },
   };
 }
+
+/** Pack the current system font templates for the desktop rank reader. */
+export function rankTemplates() {
+  const samples = builtIn ??= references();
+  const stride = W * H + 2;
+  const result = new Float32Array(samples.length * stride);
+  samples.forEach((sample, i) => {
+    result[i * stride] = sample.rank.charCodeAt(0);
+    result[i * stride + 1] = sample.aspect;
+    result.set(sample.grid, i * stride + 2);
+  });
+  return new Uint8Array(result.buffer);
+}

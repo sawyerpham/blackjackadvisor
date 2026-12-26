@@ -5,6 +5,7 @@ import { AutoSession, display, targets, matches, distinctive } from './auto-stat
 
 const form = $('config'), canvas = $('frame'), context = canvas.getContext('2d', { willReadFrequently: true });
 const reader = createReader();
+const desktop = window.__TAURI__ ? await import('./desktop.js') : null;
 let request, approved, armedAt, cfg, regions, labels, source, drag, session, run = 0, armed = false, latest;
 let boxes = {}, samples = {}, profiles = [], activeHost = '';
 const call = (op, args = {}) => window.tableControl({ op, ...args });
@@ -272,11 +273,10 @@ $('simulate').onclick = async () => {
   } catch (err) { setText('diagnostic', err.message); }
 };
 
-function read() {
-  const hands = {};
-  for (const id of Object.keys(regions.hands)) {
-    hands[id] = reader.read(crop(boxes[id]), cfg.light).map(mark => mark.rank);
-  }
+async function read() {
+  const crops = Object.entries(regions.hands).map(([id]) => [id, crop(boxes[id])]);
+  const hands = desktop ? await desktop.readHands(Object.fromEntries(crops), cfg.light) :
+    Object.fromEntries(crops.map(([id, image]) => [id, reader.read(image, cfg.light).map(mark => mark.rank)]));
   const visible = new Set(Object.keys(samples).filter(k => matches(samples[k], crop(boxes[k]).data)));
   const numbers = {};
   for (const id of Object.keys(regions.numbers)) {
@@ -311,8 +311,19 @@ $('halt').onclick = () => stop('Auto stopped. Check outstanding wagers manually.
 window.addEventListener('keydown', e => { if (session && e.key === 'Escape') $('halt').click(); });
 window.addEventListener('pagehide', () => { if (session) $('halt').click(); });
 
-$('watch').onclick = () => {
-  if (!confirm('Start a fresh shoe? Confirm that betting is open, the bet is zero, all seats are covered and no cards have been dealt since the shuffle.')) return;
+async function verify(text) {
+  if (!desktop) return confirm(text);
+  const dialog = $('verify');
+  const token = run;
+  setText('question', text);
+  dialog.returnValue = '';
+  dialog.showModal();
+  await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+  return token === run && dialog.returnValue === 'yes';
+}
+
+$('watch').onclick = async () => {
+  if (!await verify('Start a fresh shoe? Confirm that betting is open, the bet is zero, all seats are covered and no cards have been dealt since the shuffle.')) return;
   session = new AutoSession(cfg);
   modeHelp();
   setText('risk', '');
@@ -329,10 +340,11 @@ $('watch').onclick = () => {
 $('start').onclick = async () => {
   if (!latest || !session || armed || $('start').disabled || cfg.mode === 'manual') return;
   const shadow = cfg.mode === 'shadow';
-  if (!shadow && !confirm(modes[cfg.mode] + ' on ' + source.host + '?\n' + cfg.name + ' · ' +
+  if (!shadow && !await verify(modes[cfg.mode] + ' on ' + source.host + '?\n' + cfg.name + ' · ' +
       cfg.currency + ' · 1u = ' + display(cfg.minimum) + ' · opening cap ' + cfg.limit + 'u\nCheck balance ' +
       display(latest.balance) + ' and table labels. Up to ' + cfg.rounds + ' hands and ' +
       display(cfg.budget * cfg.minimum) + ' in planned wagers. Misreads can spend real money.')) return;
+  if (!session || $('start').disabled || armed) return;
   const token = run;
   try {
     await call('arm', { ...latest, settings: cfg, boxes, round: session.shoe.rounds + 1 });
@@ -371,8 +383,8 @@ function approvalNeeded(round, step) {
 }
 
 let cancelRequested = false;
-$('undo').onclick = () => {
-  if (session && armed && confirm('Click the calibrated cancel / undo control once, then stop? Verify any remaining amount yourself.')) {
+$('undo').onclick = async () => {
+  if (session && armed && await verify('Click the calibrated cancel / undo control once, then stop? Verify any remaining amount yourself.')) {
     cancelRequested = true;
     $('undo').disabled = true;
   }
@@ -416,7 +428,8 @@ async function tick(token) {
       if (Date.now() - lastTime > 4000) throw new Error('Capture gap. Count stopped.');
       lastTime = Date.now();
       if (lastTime - stableAt > 4000) throw new Error('No stable reading for four seconds.');
-      const snapshot = read();
+      const snapshot = await read();
+      if (token !== run) return;
       const { hands, visible, numbers, key } = snapshot;
       const open = visible.has('open'), clicking = live(cfg.mode);
       const view = key + '/' + numbers.timer;
@@ -545,10 +558,17 @@ async function tick(token) {
             lastShadow = id;
           }
           message('Shadow · ' + forecast);
+        } else if ($('verify').open) {
+          hold('Waiting for your confirmation.');
         } else if (waiting && !cancelRequested) {
           hold(waiting);
         } else {
           const step = cancelRequested ? { key: 'cancel' } : session.inspect({ ...snapshot, stats });
+          if (desktop && step.key && !cancelRequested) {
+            const key = await call('next', { session, visible: [...visible], hands, stats });
+            if (token !== run) return;
+            if (key !== step.key) return stop('Native and browser decisions differ. Check the table manually.', 'uncertain');
+          }
           if (step.stop) { note(step.stop); return stop(step.stop, session.phase === 'amount' ? 'amount' : 'limit'); }
           if (step.key) {
             if (cancelRequested && !(session.placed && open && visible.has('cancel'))) throw new Error('Cancel no longer available.');
@@ -592,6 +612,17 @@ async function tick(token) {
   }
 }
 
+if (desktop) {
+  message('Connecting to the table window…');
+  try {
+    await desktop.start();
+    message('Table connected. Open your game in the separate window and finish arranging it before capture.');
+  } catch (err) {
+    form.inert = true;
+    message('Desktop unavailable · ' + String(err));
+    throw err;
+  }
+}
 if (!window.tableControl) {
   message('Launch npm run auto to open a controller paired with a dedicated browser.');
   form.inert = true;
