@@ -102,9 +102,44 @@ impl Bridge {
 
 struct Desktop {
     bridge: Mutex<Bridge>,
+    previous_size: Mutex<Option<tauri::PhysicalSize<u32>>>,
     reader: Mutex<Reader>,
     solver: Mutex<Solver>,
     test: bool,
+}
+
+#[tauri::command]
+fn compact(window: WebviewWindow, state: State<Desktop>, active: bool) -> Result<(), String> {
+    let mut previous = state
+        .previous_size
+        .lock()
+        .map_err(|_| "Display unavailable")?;
+    if active {
+        if previous.is_none() {
+            *previous = Some(window.inner_size().map_err(|e| e.to_string())?);
+        }
+        window
+            .set_size(tauri::LogicalSize::new(440., 540.))
+            .map_err(|e| e.to_string())?;
+    } else if let Some(size) = previous.take() {
+        window.set_size(size).map_err(|e| e.to_string())?;
+    }
+    window.set_always_on_top(active).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_data(app: tauri::AppHandle) -> Result<(), String> {
+    let path = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    Command::new(if cfg!(windows) {
+        "explorer.exe"
+    } else {
+        "/usr/bin/open"
+    })
+    .arg(path)
+    .spawn()
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -289,6 +324,7 @@ fn main() {
             app.manage(Updates::new(&local, if test { None } else { runtime }));
             app.manage(Desktop {
                 bridge: Mutex::new(bridge),
+                previous_size: Mutex::default(),
                 reader: Mutex::default(),
                 solver: Mutex::default(),
                 test,
@@ -314,6 +350,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             control,
+            compact,
+            open_data,
             frame,
             initialize,
             train,

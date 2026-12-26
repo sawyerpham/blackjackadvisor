@@ -1,3 +1,4 @@
+import { workspace } from './workspace.js';
 import { modes, live, guardTargets, checkReading, splitStatus, Acknowledgement, Limits } from './guards.js';
 import { casinoFolders, endings } from './history.js';
 import { createNumberReader } from './recognize.js';
@@ -507,8 +508,16 @@ $('undo').onclick = async () => {
 };
 
 function displayTable(hands, stats) {
-  setText('hands', Object.entries(hands).map(([k, h]) => regions.hands[k].split(' ·')[0] + ' ' +
-    (h.map(rankLabel).join(' ') || '—')).join('   /   '));
+  const stamp = JSON.stringify(hands);
+  if ($('hands').dataset.stamp !== stamp || !$('hands').children.length) {
+    $('hands').dataset.stamp = stamp;
+    $('hands').replaceChildren(...Object.entries(hands).map(([k,ranks])=>{
+      const cell = document.createElement('div');
+      const name = setText(document.createElement('small'), regions.hands[k].split(' ·')[0]);
+      cell.append(name,setText(document.createElement('strong'),ranks.map(rankLabel).join(' ') || '—'));
+      return cell;
+    }));
+  }
   const counts = `${stats.dealt}/${cfg.decks * 52} dealt · RC ${stats.rc} · TC ${stats.tc.toFixed(1)} · Est. edge ${(100 * stats.edge).toFixed(2)}%`;
   const bet = ` · ${stats.action} · ${stats.units}u (${display(stats.units * cfg.minimum)}) · Used ${session.committed}/${cfg.budget}u`;
   setText('stats', counts + (cfg.mode === 'manual' ? '' : bet));
@@ -756,6 +765,7 @@ $('practice').onclick = async () => {
 message('Connecting to the table window…');
 try {
   await start();
+  workspace();
   message('Table connected. Open your game in the separate window and finish arranging it before capture.');
 } catch (err) {
   form.inert = true;

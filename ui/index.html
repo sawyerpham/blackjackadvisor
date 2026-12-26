@@ -66,19 +66,32 @@
   }
   [hidden] { display:none !important; }
 </style>
-<link rel="stylesheet" href="/charts.css"></head>
+<link rel="stylesheet" href="/charts.css">
+<link rel="stylesheet" href="/workspace.css">
+</head>
 <body>
 <main>
-  <header><h1>Blackjack · Auto</h1><strong id="phase">OFF</strong>
-    <button id="halt" disabled>Stop · Esc</button></header>
-  <section class="panel">
+  <header>
+    <h1><svg viewBox="0 0 30 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="17" height="23" rx="3" transform="rotate(-12 11 16)"/><rect x="10" y="4" width="17" height="23" rx="3" fill="var(--bg)" transform="rotate(10 18 15)"/><path d="M18 10l4 5-4 6-4-6z" fill="currentColor"/></svg>Blackjack Advisor</h1>
+    <strong id="phase">OFF</strong>
+    <button id="compact" aria-pressed="false">Compact</button>
+    <button id="halt" disabled>Stop · Esc</button>
+    <nav aria-label="Workspace">
+      <button data-to="dashboard" class="active">Dashboard</button>
+      <button data-to="library">Casinos</button>
+      <button data-to="history">History</button>
+      <button data-to="analytics">Analytics</button>
+      <button data-to="settings">Settings</button>
+    </nav>
+  </header>
+  <section class="panel" id="dashboard">
+    <div class="heading"><h2>Live table</h2><span id="host" class="muted"></span></div>
     <div class="row">
       <button id="practice">Try practice</button>
       <button id="watch" disabled>Watch fresh shoe</button>
       <button id="start" disabled>Enable clicks</button>
       <button id="approve" hidden>Approve wager</button>
       <button id="undo" disabled>Cancel / undo once</button>
-      <span id="host" class="muted"></span>
     </div>
     <p id="message" role="status">Open the game in the table window. Finish arranging both windows before capture. You can use other apps while the table stays visible.</p>
     <div class="minor" id="health"></div>
@@ -98,6 +111,7 @@
     <small id="manual">Clicks can spend real money. Keep the table visible and supervise it. Stop ends future clicks. It cannot reverse a bet. Image recognition can miss cards and controls.</small>
   </section>
   <section class="panel" id="library" hidden>
+    <h2>Casino library</h2>
     <div class="row">
       <label for="folder">Casino folder</label>
       <select id="folder"></select>
@@ -234,6 +248,17 @@
     <details><summary>Table rules over time</summary><ol id="changes"></ol></details>
     <div class="row"><button id="csv">Export CSV</button><button id="json">Export JSON</button></div>
     <p class="minor" id="exported" role="status"></p>
+  </section>
+  <section class="panel" id="settings">
+    <h2>Settings</h2>
+    <div class="row">
+      <label><input type="checkbox" id="largeText"> Larger text</label>
+      <label><input type="checkbox" id="quickKeys"> Controller shortcuts</label>
+    </div>
+    <p>Alt or Option + 1–5 opens a section. Alt or Option + C switches to a compact, always-on-top dashboard. Escape always stops the session.</p>
+    <p>Images stay in memory. Exports and backups stay in the selected casino folder. Incident logs contain timestamps and failure categories.</p>
+    <button id="openData">Open local data folder</button>
+    <p id="settingsStatus" role="status"></p>
   </section>
 </main>
 <dialog id="verify">

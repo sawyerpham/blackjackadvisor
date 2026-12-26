@@ -1,0 +1,72 @@
+:root {
+  --bg:#0c1218; --panel:#131c25; --line:#273744; --ink:#f0f5fa; --dim:#a2b3c2;
+  --good:#6de2bb; --bad:#f77978; --warn:#f5bd72; --cool:#78bcfb;
+}
+body {
+  font:14px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  padding:0 14px 54px; font-variant-numeric:tabular-nums;
+}
+body.large { font-size:16px; }
+body.large :is(label,.minor,small,#records p) { font-size:14px; }
+main { max-width:940px; gap:14px; }
+header { padding:14px 0 0; row-gap:12px; border-bottom:1px solid var(--line); }
+h1 { display:flex; align-items:center; gap:10px; font-size:18px; letter-spacing:-.5px; }
+h1 svg { color:var(--good); width:27px; height:30px; }
+#phase { font:700 10px/1.3 ui-monospace,monospace; color:#ffcf87; background:#49381f; padding:5px 9px; border-radius:20px; }
+#phase[data-idle] { background:#233340; color:#ccdae5; }
+button,select,input { font:inherit; border:1px solid #344654; padding:9px 11px; border-radius:8px; background:#1b2935; color:var(--ink); }
+button { font-weight:600; font-size:13px; }
+button:disabled { opacity:.55; }
+button:hover:enabled { background:#233846; }
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible { outline:2px solid var(--good); outline-offset:2px; }
+#halt { background:#43262e; border-color:#76414b; color:#ffadb3; }
+#halt:enabled { background:#ec6967; border-color:transparent; color:#240806; }
+#compact { padding:8px 9px; }
+#compact[aria-pressed=true],#practice,#configure,#watch:enabled { color:#091b15; background:var(--good); border-color:transparent; }
+nav { width:100%; display:flex; gap:4px; justify-content:space-between; }
+nav button { border:0; flex:1; padding:8px 2px 11px; background:transparent; border-radius:0; border-bottom:2px solid transparent; color:var(--dim); }
+nav button.active { color:var(--good); border-color:var(--good); }
+nav button:hover:enabled { background:transparent; color:white; }
+section,details,#config { scroll-margin-top:120px; }
+.panel { padding:20px; border-radius:14px; min-width:0; }
+#dashboard { border-top:2px solid #3a816d; }
+#dashboard .heading { display:flex; align-items:center; gap:8px; margin-bottom:12px; justify-content:space-between; }
+#host { font-size:12px; overflow-wrap:anywhere; }
+#host:empty::before { content:'No table connected'; }
+h2,summary { font-size:16px; font-weight:650; letter-spacing:-.25px; }
+h3 { font-size:14px; font-weight:600; }
+#message { padding:12px 14px; background:#0d161e; border-radius:9px; margin:12px 0; font-size:14px; color:#d0dde7; }
+#dashboard .minor { margin:6px 0; }
+#performance summary, #maintenance summary { font-size:13px; color:var(--dim); }
+#performance { margin-block:8px; }
+#shortcut,#updateStatus { color:var(--dim); font-size:12px; }
+#stats { font:600 14px/1.65 ui-monospace,monospace; color:var(--good); }
+#hands { display:grid; grid-template-columns:repeat(auto-fit,minmax(128px,1fr)); gap:8px; }
+#hands div { background:#0b141b; padding:10px; border-radius:10px; }
+#hands strong { display:block; color:var(--good); font-size:18px; letter-spacing:1px; }
+#confidence { overflow-wrap:anywhere; color:#b5c7d2; }
+#manual { display:block; margin-top:10px; font-size:12px; color:#efb3a4; }
+#options label,#settings label { color:#bfcedb; }
+#options[open] summary,#settings h2 { margin-bottom:12px; }
+#config .row label { display:flex; gap:5px; align-items:center; }
+input[type=checkbox] { accent-color:var(--good); width:16px; height:16px; margin:0 2px 0 0; }
+details:not(.panel) { padding:9px 0; }
+#history details,#sessions details { border-top:1px solid var(--line); }
+#settings .row, #calibrate .row { margin:10px 0; }
+#settings p,#settings li { color:#bacbda; font-size:13px; }
+#settings ul { padding-left:19px; }
+.compact main > :not(header,#dashboard),.compact nav,.compact #manual,.compact #performance,.compact #log,.compact #shortcut,.compact #confidence,.compact #updateStatus { display:none; }
+.compact header { padding-bottom:10px; }
+.compact #dashboard { padding:12px; }
+.compact #dashboard .heading { margin-bottom:6px; }
+.compact #message { font-size:13px; margin:6px 0; padding:8px; }
+@media(max-width:560px) {
+  header { gap:6px; }
+  h1 { gap:6px; font-size:16px; }
+  button { font-size:12px; }
+  .panel { padding:14px; }
+  .grid { grid-template-columns:repeat(auto-fit,minmax(144px,1fr)); }
+  nav { gap:0; }
+  nav button { font-size:11px; }
+  #phase { font-size:9px; }
+}
