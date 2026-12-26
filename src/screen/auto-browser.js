@@ -66,6 +66,7 @@ export async function tableTransport(table, directory, controller = null) {
     page.on('close', () => stop('closed', true));
     page.on('crash', () => stop('crash', true));
   }
+  (controller || table).once('close', () => history.dispose());
   table.on('popup', () => { if (safety) stop('popup'); });
   table.on('framedetached', () => { if (safety) stop('layout'); });
 

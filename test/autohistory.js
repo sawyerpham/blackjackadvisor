@@ -5,13 +5,19 @@ import os from 'node:os';
 import { AutoHistory, casinoHost } from '../src/screen/auto-history.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bj-history-'));
+const opened = [];
+function openHistory() {
+  const history = new AutoHistory(tmp);
+  opened.push(history);
+  return history;
+}
 try {
   const site = casinoHost('https://user:password@WWW.Example.com.:8080/play?token=secret#secret');
   assert.equal(site, 'example.com');
   assert.equal(casinoHost('about:blank'), '');
   const second = casinoHost('https://live.example.com');
   assert.equal(second, 'live.example.com');
-  const history = new AutoHistory(tmp);
+  const history = openHistory();
   assert.throws(() => history.page('../data'));
   assert.throws(() => history.page('..'));
   const settings = { name: 'Table', minimum: 2500, decks: 8, workflow: 'spot', png: 'secret' };
@@ -32,7 +38,7 @@ try {
   click('chip')();
   assert.equal(history.page(site).count, 0);
   const sent = click('spot');
-  const snapshot = () => new AutoHistory(tmp).page(site).bets[0];
+  const snapshot = () => openHistory().page(site).bets[0];
   assert.equal(snapshot().events[0].sent, undefined);
   assert.equal(snapshot().end, undefined);
   sent();
@@ -63,7 +69,7 @@ try {
     click('spot', round)();
     history.finish('manual');
   }
-  const restored = new AutoHistory(tmp);
+  const restored = openHistory();
   assert.equal(restored.page(site).count, 12);
   assert.equal(restored.page(site).bets.length, 10);
   assert.equal(restored.page(site, 1).bets.length, 2);
@@ -82,12 +88,12 @@ try {
   fs.writeFileSync(path.join(folder, 'sessions', id + '.json'), JSON.stringify({
     dealt: 208, decks: 8, clicks: 5, misreads: 1, reason: 'shuffle', events: [],
   }));
-  const migrated = new AutoHistory(tmp);
+  const migrated = openHistory();
   assert.equal(migrated.library(imported).profiles[0].name, 'Legacy');
   assert.deepEqual(migrated.page(imported).bets, [JSON.parse(old)]);
   assert.deepEqual(migrated.sessions(imported).totals, { clicks: 5, misreads: 1, errors: 0, stopped: 0, shoes: 1, pen: 0.5 });
   migrated.save(imported, { name: 'Legacy', decks: 6 });
-  const reopened = new AutoHistory(tmp);
+  const reopened = openHistory();
   assert.equal(reopened.library(imported).profiles[0].decks, 6);
   assert.equal(reopened.page(imported).count, 1);
   assert.equal(fs.readFileSync(file, 'utf8'), old);
@@ -100,5 +106,6 @@ try {
   assert.throws(() => blocked.prepare({ step: { key: 'spot', add: 1 }, stats: {} }));
   console.log('PASS — persistent history, interrupted clicks, completed rounds, site isolation and paging.');
 } finally {
+  for (const history of opened) history.dispose();
   fs.rmSync(tmp, { recursive: true });
 }

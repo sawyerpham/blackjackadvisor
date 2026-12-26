@@ -7,8 +7,10 @@ const validHost = host => typeof host === 'string' && host.length <= 253 &&
   /^(?:[a-z0-9_-]+\.)*[a-z0-9_-]+$|^\[[a-f0-9:]+\]$/.test(host);
 
 export function autoDirectory(local) {
-  if (process.platform !== 'darwin' || ['casinos','auto-settings.json'].some(file => fs.existsSync(path.join(local,file)))) return local;
-  return path.join(os.homedir(), 'Library', 'Application Support', 'local.blackjackadvisor.desktop');
+  if (['casinos','auto-settings.json'].some(file => fs.existsSync(path.join(local,file)))) return local;
+  if (process.platform === 'win32' && process.env.APPDATA) return path.join(process.env.APPDATA, 'local.blackjackadvisor.desktop');
+  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'local.blackjackadvisor.desktop');
+  return local;
 }
 
 export function casinoHost(url) {
@@ -65,6 +67,11 @@ export class AutoHistory {
   store(host) {
     if (!this.stores.has(host)) this.stores.set(host, new CasinoStore(this.folder(host)));
     return this.stores.get(host);
+  }
+
+  dispose() {
+    for (const store of this.stores.values()) store.db.close();
+    this.stores.clear();
   }
 
   library(host) {
