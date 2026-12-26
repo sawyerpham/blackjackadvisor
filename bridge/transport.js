@@ -89,6 +89,10 @@ export async function tableTransport(table, directory, healthy = () => true) {
     const host = site(), op = command.op;
     if (op === 'site') return { host, generation, revision: history.revision, storageError, reason };
     if (op === 'library') return history.library(host);
+    if (op === 'regions') {
+      if (host !== command.host) throw new Error('Active casino changed.');
+      return history.layout(host,command.name,command.layout);
+    }
     if (op === 'review') {
       const releaseReview = await claimClicks();
       try { return history.review(command.host, command.betId); }

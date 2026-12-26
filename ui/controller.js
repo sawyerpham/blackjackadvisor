@@ -7,6 +7,7 @@ import { AutoSession, display, targets, matches, distinctive } from './state.js'
 const form = $('config'), canvas = $('frame'), context = canvas.getContext('2d', { willReadFrequently: true });
 const readNumber = createNumberReader();
 let request, approved, armedAt, cfg, regions, labels, source, drag, session, run = 0, armed = false, latest;
+let savedLayout, rawHands, changes = {}, correctionRevision = 0;
 let boxes = {}, samples = {}, profiles = [], activeHost = '';
 const call = (op, args = {}) => window.tableControl({ op, ...args });
 const message = text => setText('message', text);
@@ -95,6 +96,9 @@ $('save').onclick = async () => {
 function resetSamples() {
   setText('health', '');
   samples = {};
+  savedLayout = null;
+  $('reuse').disabled = $('saveLayout').disabled = $('validate').disabled = true;
+  setText('validation','');
   boxes = {};
   source = null;
   canvas.width = 0;
@@ -128,6 +132,7 @@ form.onsubmit = e => {
 function progress() {
   const next = Object.keys(labels).find(k => !boxes[k]);
   $('watch').disabled = !!next;
+  $('saveLayout').disabled = $('validate').disabled = !!next;
   setText('progress', Object.keys(boxes).length + ' / ' + Object.keys(labels).length);
   setText('health', next ? 'Missing · ' + labels[next] : 'All regions captured · waiting for a stable reading.');
   if (next) $('target').value = next;
@@ -136,6 +141,10 @@ function progress() {
 }
 $('target').onchange = () => {
   const k = $('target').value;
+  const suggested = suggestion(k);
+  $('reuse').disabled = !suggested;
+  $('selection').hidden = !suggested;
+  if (suggested) outline(suggested);
   setText('hint', k.startsWith('sum') ? (boxes.sum0 ? 'Capture the new amount, then click the still to reuse the empty total region.' : 'Frame the empty wager total with room for every amount.')
     : k === 'selected' ? 'Capture the selected chip, then click the still to reuse the chip region.'
     : k === 'open' ? 'Use a stable label visible only during betting. Exclude countdown digits.'
@@ -196,6 +205,9 @@ $('capture').onclick = async () => {
   try {
     await frame();
     $('stage').hidden = false;
+    savedLayout = await call('regions',{host:activeHost,name:cfg.name});
+    $('target').onchange();
+    if (savedLayout) setText('validation','Saved layout found. Verify each outline on this still or redraw it.');
     message('Still captured. Select a target and drag around it.');
   } catch (err) { message(err.message); }
   finally {
@@ -219,9 +231,26 @@ canvas.onpointerdown = e => {
   drag = point(e);
   canvas.setPointerCapture(e.pointerId);
 };
-canvas.onpointermove = e => {
-  if (!drag) return;
-  const b = box(e);
+function suggestion(id) {
+  if (!savedLayout || !$('frame').width || $('stage').hidden) return;
+  const b = savedLayout.boxes[id];
+  if (!b) return;
+  const sx = canvas.width/savedLayout.width, sy = canvas.height/savedLayout.height;
+  return {x: Math.round(b.x*sx), y:Math.round(b.y*sy), w:Math.round(b.w*sx), h:Math.round(b.h*sy)};
+}
+$('saveLayout').onclick = async () => {
+  try {
+    savedLayout = await call('regions',{host:activeHost,name:cfg.name,layout:{width:canvas.width,height:canvas.height,boxes}});
+    setText('validation','Region positions saved for ' + cfg.name + '. No pixels saved.');
+    $('target').onchange();
+  } catch (e) { setText('validation',e.message); }
+};
+$('reuse').onclick = () => {
+  const b = suggestion($('target').value);
+  if (b) mark(b);
+};
+canvas.onpointermove = e => { if (drag) outline(box(e)); };
+function outline(b) {
   $('selection').hidden = false;
   Object.assign($('selection').style, {
     left: b.x / canvas.width * 100 + '%', top: b.y / canvas.height * 100 + '%',
@@ -231,9 +260,13 @@ canvas.onpointermove = e => {
 canvas.onpointercancel = () => { drag = null; $('selection').hidden = true; };
 canvas.onpointerup = e => {
   if (!drag) return;
+  mark(box(e));
+};
+function mark(candidate) {
   const k = $('target').value;
-  const b = (k !== 'sum0' && k.startsWith('sum') && boxes.sum0) || (k === 'selected' && boxes.chip) || box(e);
+  const b = (k !== 'sum0' && k.startsWith('sum') && boxes.sum0) || (k === 'selected' && boxes.chip) || candidate;
   canvas.onpointercancel();
+  if (b.x+b.w > canvas.width || b.y+b.h > canvas.height) return message('Region lies outside this table. Redraw it.');
   if (b.w < 10 || b.h < 10) return message('Draw a larger region.');
   if (k.startsWith('sum') && k !== 'sum0' && !boxes.sum0) return message('Capture the empty wager total first.');
   if (k === 'selected' && !boxes.chip) return message('Capture the unselected chip first.');
@@ -303,7 +336,17 @@ $('simulate').onclick = async () => {
 
 async function read() {
   const crops = Object.entries(regions.hands).map(([id]) => [id, crop(boxes[id])]);
-  const hands = await readHands(Object.fromEntries(crops), cfg.light);
+  const hands = await readHands(Object.fromEntries(crops), cfg.light, scores => {
+    const rows = Object.entries(scores).filter(([,list])=>list.length).map(([id,list]) =>
+      regions.hands[id] + ' ' + list.map(([rank,value])=>rankLabel(rank)+' '+value+'%').join('  '));
+    setText('confidence',rows.length ? 'Template match · ' + rows.join(' / ') : '');
+  });
+  rawHands = structuredClone(hands);
+  for (const [seat,change] of Object.entries(changes)) {
+    if (hands[seat]?.slice(0,change.raw.length).join('') === change.raw && hands[seat].length) {
+      hands[seat] = [...change.ranks,...hands[seat].slice(change.raw.length)];
+    } else delete changes[seat];
+  }
   const visible = new Set(Object.keys(samples).filter(k => matches(samples[k], crop(boxes[k]).data)));
   const numbers = {};
   for (const id of Object.keys(regions.numbers)) {
@@ -314,10 +357,50 @@ async function read() {
     }
   }
   const { timer, ...stable } = numbers;
-  return { hands, visible, numbers, key: JSON.stringify([hands, [...visible], stable]) };
+  return { hands, visible, numbers, key: JSON.stringify([hands, [...visible], stable, correctionRevision]) };
 }
 
+async function validateLayout() {
+  await frame();
+  const {hands,visible,numbers} = await read();
+  const issues = [];
+  for (const [key,b] of Object.entries(boxes)) {
+    if (b.x+b.w>canvas.width || b.y+b.h>canvas.height) issues.push(labels[key]+' outside view');
+    if (hands[key]?.length) issues.push(labels[key]+' must be clear');
+    if (['identity','stakes','open','sum0'].includes(key) && !visible.has(key)) issues.push(labels[key]+' changed or absent');
+    if (key === 'balance' && numbers.balance == null) issues.push(labels[key]+' unreadable');
+  }
+  if (live(cfg.mode)) {
+    const issue = checkReading(cfg,{hands,visible,numbers});
+    if (issue) issues.push(issue);
+  }
+  const summary = issues.join(' · ') || 'Ready · cleared hands and opening controls verified. Inactive controls are checked when visible.';
+  setText('validation',summary);
+  if (issues.length) throw new Error(summary);
+}
+$('validate').onclick = async () => {
+  try { await validateLayout(); }
+  catch (e) { setText('validation',e.message); }
+};
+$('correct').onclick = () => {
+  if (cfg.mode !== 'manual' || armed || !session || !rawHands) return;
+  try {
+    const seat = $('seatName').value, raw = rawHands[seat].join('');
+    if (!raw) throw new Error('Select a visible hand.');
+    const ranks = $('ranks').value.toUpperCase().replaceAll('10','T').replace(/[ ,]/g,'').split('');
+    if (!ranks.length) throw new Error('Enter the complete hand.');
+    session.shoe.correct(seat,ranks);
+    changes[seat] = {raw,ranks};
+    correctionRevision++;
+    renderPlay(null);
+    setText('correctionStatus','Corrected ' + labels[seat] + ' · ' + ranks.join(' '));
+  } catch (e) { setText('correctionStatus',e.message); }
+};
 function stop(reason, code) {
+  changes = {};
+  rawHands = null;
+  $('correction').hidden = true;
+  setText('confidence','');
   request = approved = null;
   $('approve').hidden = true;
   run++;
@@ -351,7 +434,13 @@ async function verify(text) {
 
 $('watch').onclick = async () => {
   if (!await verify('Start a fresh shoe? Confirm that betting is open, the bet is zero, all seats are covered and no cards have been dealt since the shuffle.')) return;
+  try { await validateLayout(); }
+  catch (err) { message(err.message); return; }
   session = new AutoSession(cfg);
+  $('correction').hidden = cfg.mode !== 'manual';
+  $('seatName').replaceChildren(...Object.entries(regions.hands).map(([key,label])=>new Option(label,key)));
+  $('seatName').value = 'player';
+  setText('correctionStatus','');
   modeHelp();
   setText('risk', '');
   $('halt').disabled = false;
@@ -431,6 +520,7 @@ function displayTable(hands, stats) {
  * becomes unreliable.
  */
 async function tick(token) {
+  let revision = correctionRevision;
   let previous, scoreKey, stats, pending, uncertain = 0, lastTime = Date.now(), stableAt = lastTime;
   let shadowUnits = 0, shadowRound = 0;
   let changedAt = lastTime, lastView, manualUnits, lastNote, lastShadow, splitAt;
@@ -481,6 +571,10 @@ async function tick(token) {
       const issue = clicking ? checkReading(cfg, snapshot) : null;
       const sums = [...visible].filter(k => k.startsWith('sum'));
       const amount = sums.length === 1 ? Number(sums[0].slice(3)) : null;
+      if (revision !== correctionRevision) {
+        revision = correctionRevision;
+        scoreKey = previous = pending = stats = null;
+      }
       const missing = key.includes('?');
       setText('health', missing ? 'Check ranks · ' + Object.keys(hands).filter(k => hands[k].includes('?')).join(', ')
         : issue || (clicking ? 'Labels matched · Balance ' + display(numbers.balance) +
@@ -493,7 +587,10 @@ async function tick(token) {
         renderPlay(null);
         message('Uncertain rank. Holding clicks.');
         if (!uncertain) note('Uncertain rank', { misread: true });
-        if (++uncertain >= 3) return stop('Uncertain cards. Count stopped.', 'uncertain');
+        if (cfg.mode === 'manual') {
+          stableAt = lastTime;
+          message('Uncertain hand. Correct the visible ranks to continue.');
+        } else if (++uncertain >= 3) return stop('Uncertain cards. Count stopped.', 'uncertain');
       } else if (previous !== key) {
         uncertain = 0;
         previous = key;

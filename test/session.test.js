@@ -78,3 +78,11 @@ assert.equal(after.phase, 'end');
 assert.equal(score({}, { playAnyway: true }).units, 1);
 assert.equal(score({ 5: 20, 4: 9 }, { settings: { ...cfg, cut: 40 } }).units, 0);
 console.log('PASS — full table counting, old ramp, duplicate cards, both chip flows, pending actions and caps.');
+
+const advisory = new AutoSession({decks:1,mode:'manual'});
+advisory.observe({player:[],dealer:[]},new Set(['open']));
+advisory.observe({player:['T','T'],dealer:['6']},new Set());
+advisory.shoe.correct('player',['5','5']);
+assert.deepEqual(advisory.shoe.counts,{'5':2,'6':1});
+assert.throws(()=>advisory.shoe.correct('player',Array(5).fill('A')));
+assert.deepEqual(advisory.shoe.counts,{'5':2,'6':1});

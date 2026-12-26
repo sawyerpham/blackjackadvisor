@@ -217,7 +217,10 @@ fn train(state: State<Desktop>, request: Request<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn recognize(state: State<Desktop>, request: Request<'_>) -> Result<Vec<Vec<String>>, String> {
+fn recognize(
+    state: State<Desktop>,
+    request: Request<'_>,
+) -> Result<Vec<Vec<(String, u8)>>, String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("Invalid rank data".into());
     };

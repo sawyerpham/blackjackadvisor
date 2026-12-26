@@ -18,6 +18,7 @@ struct Glyph {
     width: usize,
     height: usize,
     rank: u8,
+    confidence: u8,
 }
 
 impl Reader {
@@ -42,7 +43,7 @@ impl Reader {
         Ok(())
     }
 
-    fn classify(&self, shape: &Shape) -> u8 {
+    fn classify(&self, shape: &Shape) -> (u8,u8) {
         let mut best = [f64::INFINITY; 128];
         for (rank, sample) in &self.references {
             let mut error = 0.;
@@ -67,13 +68,15 @@ impl Reader {
             }
         }
         if first < 0.115 && (first < 0.025 || first < second * 0.92) {
-            rank
+            let separation = 1. - first / second.max(1e-10);
+            let similarity = 1. - first/0.115;
+            (rank,(100. * (0.65 * similarity + 0.35 * separation)).clamp(0.,100.).round() as u8)
         } else {
-            b'?'
+            (b'?',0)
         }
     }
 
-    fn region(&self, mut ink: Vec<u8>, width: usize, height: usize) -> Vec<String> {
+    fn region(&self, mut ink: Vec<u8>, width: usize, height: usize) -> Vec<(String,u8)> {
         let mut found = Vec::new();
         let mut queue = Vec::new();
         for start in 0..ink.len() {
@@ -126,15 +129,16 @@ impl Reader {
                     }
                 }
             }
+            let (rank,confidence) = self.classify(&Shape { aspect, grid });
             found.push(Glyph {
                 x,
                 y,
                 width: w,
                 height: h,
-                rank: self.classify(&Shape { aspect, grid }),
+                rank, confidence,
             });
             if found.len() > 48 {
-                return vec!["?".into()];
+                return vec![("?".into(),0)];
             }
         }
         found.sort_by_key(|g| g.x);
@@ -151,22 +155,22 @@ impl Reader {
                     && b.y.abs_diff(a.y) * 4 < a.height
                     && b.height.abs_diff(a.height) * 4 < a.height
                 {
-                    cards.push("T".into());
+                    cards.push(("T".into(),a.confidence.min(b.confidence)));
                     iter.next();
                     continue;
                 }
             }
             cards.push(if matches!(a.rank, b'0' | b'1') {
-                "?".into()
+                ("?".into(),0)
             } else {
-                (a.rank as char).to_string()
+                ((a.rank as char).to_string(),a.confidence)
             });
         }
         cards
     }
 
     /// Decode packed RGBA rank regions in order and return each seat's visible cards.
-    pub fn read(&self, mut bytes: &[u8]) -> Result<Vec<Vec<String>>, String> {
+    pub fn read(&self, mut bytes: &[u8]) -> Result<Vec<Vec<(String,u8)>>, String> {
         if self.references.is_empty() {
             return Err("Missing rank templates".into());
         }

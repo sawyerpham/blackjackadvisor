@@ -68,6 +68,20 @@ export class ScreenShoe {
     this.clearing = false;
   }
 
+  correct(seat, ranks) {
+    if (!this.started || this.clearing) throw new Error('Wait until the next deal.');
+    if (!Array.isArray(ranks) || ranks.length > 22 || !ranks.every(r=>/^[A2-9TJQK]$/.test(r))) throw new Error('Enter ranks such as A 10 5.');
+    const counts = {...this.counts};
+    for (const r of this.hands[seat] || []) if (--counts[r] === 0) delete counts[r];
+    for (const r of ranks) {
+      counts[r] = (counts[r] || 0) + 1;
+      if (counts[r] > this.decks * 4) throw new Error('Too many cards of that rank.');
+    }
+    this.counts = counts;
+    if (ranks.length) this.hands[seat] = ranks.slice();
+    else delete this.hands[seat];
+  }
+
   observe(hands, open) {
     const empty = Object.values(hands).every(row => !row.length);
     if (!this.started) {

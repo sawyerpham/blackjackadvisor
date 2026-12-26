@@ -16,7 +16,7 @@ export async function capture(clip = null) {
 const dispatch = command => invoke('control', { command }).catch(reason => { throw new Error(String(reason)); });
 
 /** Send only the selected rank strips to the native reader in a single local request. */
-export async function readHands(regions, light) {
+export async function readHands(regions, light, report) {
   const entries = Object.entries(regions);
   const size = entries.reduce((n,[, image]) => n + image.data.length + 9, 0);
   const packed = buffer?.length === size ? buffer : new Uint8Array(size);
@@ -33,7 +33,8 @@ export async function readHands(regions, light) {
   const hands = await invoke('recognize', packed).catch(reason => { throw new Error(String(reason)); });
   buffer = packed;
   if (hands.length !== entries.length) throw new Error('Rank region mismatch.');
-  return Object.fromEntries(entries.map(([key], i) => [key, hands[i]]));
+  report?.(Object.fromEntries(entries.map(([key], i) => [key,hands[i]])));
+  return Object.fromEntries(entries.map(([key], i) => [key, hands[i].map(([rank])=>rank)]));
 }
 
 /** Verify the isolated table, native image processing, decision engine and planned controls without arming. */

@@ -72,7 +72,7 @@ function references() {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const samples = [];
   const fonts = ['Arial', 'Times New Roman', 'Verdana', 'Georgia', 'monospace', 'system-ui',
-                 'Trebuchet MS', 'Courier New', 'Impact', 'Helvetica', 'Futura'];
+                 'Trebuchet MS', 'Courier New', 'Impact', 'Helvetica', 'Futura', 'Arial Narrow', 'Palatino', 'Segoe UI', 'Tahoma', 'Cambria'];
   for (const family of fonts) {
     for (const style of ['normal', 'bold']) {
       for (const size of [14, 18, 24, 36]) {

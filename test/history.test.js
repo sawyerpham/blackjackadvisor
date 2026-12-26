@@ -29,6 +29,11 @@ try {
   assert.equal(history.library(site).profiles[0].minimum, '25');
   assert.equal(history.library(second).profiles[0].minimum, '50');
 
+  const boxes = {dealer:{x:0,y:0,w:70,h:45}};
+  history.layout(site,'Table',{width:800,height:600,boxes:{dealer:{...boxes.dealer,png:'private'}}});
+  assert.deepEqual(openHistory().layout(site,'Table').boxes,boxes);
+  assert.equal(history.layout(second,'Table'),null);
+  assert.throws(()=>history.layout(site,'Table',{width:25,height:25,boxes}));
   history.arm(site, settings);
   const click = (key, round = 1) => history.prepare({
     step: { key, add: key === 'spot' ? 1 : 0, goal: 1 },

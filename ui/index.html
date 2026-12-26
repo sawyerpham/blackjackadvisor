@@ -86,6 +86,12 @@
     <div class="minor" id="updateStatus" role="status" hidden></div>
     <details id="performance"><summary>Performance · median / p95 (samples)</summary><p id="perf" class="minor">Waiting for first capture</p></details>
     <p id="stats"></p><div id="hands"></div>
+    <div id="confidence" class="minor"></div>
+    <div id="correction" hidden>
+      <label>Correct hand <select id="seatName"></select></label>
+      <input id="ranks" aria-label="Correct ranks" placeholder="A 10 5" maxlength="66">
+      <button id="correct">Apply correction</button><span id="correctionStatus" role="status"></span>
+    </div>
     <div id="playrow" style="display:none"></div>
     <ul id="log" class="minor"></ul>
     <small id="manual">Clicks can spend real money. Keep the table visible and supervise it. Stop ends future clicks. It cannot reverse a bet. Image recognition can miss cards and controls.</small>
@@ -197,6 +203,9 @@
     <div class="row"><button id="capture">Take screenshot</button><select id="target" aria-label="Screenshot target"></select><span id="progress"></span></div>
     <p id="hint" class="minor"></p>
     <div id="stage" hidden><canvas id="frame"></canvas><span id="selection" hidden></span></div>
+    <div class="row"><button id="saveLayout" disabled>Save region positions</button>
+      <button id="reuse" disabled>Use outlined region</button><button id="validate" disabled>Check current frame</button></div>
+    <p id="validation" class="minor" role="status"></p>
     <div id="samples"></div>
     <p class="minor">Use one stable wager readout for the empty total and every allowed amount. Capture it when those values are already visible. Use practice play for setup. No images are saved to disk.</p>
     <button id="clear">Forget screenshots</button>

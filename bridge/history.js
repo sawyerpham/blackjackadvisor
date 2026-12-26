@@ -92,6 +92,26 @@ export class AutoHistory {
     return this.library(host);
   }
 
+  layout(host, name, layout) {
+    if (this.session || !host || typeof name !== 'string' || !name.trim() || name.length > 64) throw new Error('Check active setup.');
+    const store = this.store(host);
+    if (layout) {
+      const { width,height } = layout;
+      if (![width,height].every(n=>Number.isInteger(n) && n>0 && n<=16384)) throw new Error('Invalid table size.');
+      const boxes = {};
+      for (const [id,b] of Object.entries(layout.boxes)) {
+        const {x,y,w,h} = b;
+        if (!/^[a-z][a-zA-Z0-9]{0,25}$/.test(id) || ![x,y,w,h].every(Number.isInteger) ||
+          x<0 || y<0 || w<10 || h<10 || x+w>width || y+h>height) throw new Error('Invalid region.');
+        boxes[id] = {x,y,w,h};
+      }
+      if (Object.keys(boxes).length > 80) throw new Error('Too many regions.');
+      store.write('layouts',name,{width,height,boxes});
+    }
+    const row = store.db.prepare("SELECT body FROM records WHERE kind='layouts' AND id=?").get(name);
+    return row ? JSON.parse(row.body) : null;
+  }
+
   review(host, id) {
     if (this.session || !id) throw new Error('Stop Auto before reviewing.');
     const store = this.store(host);

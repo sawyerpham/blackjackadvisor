@@ -168,7 +168,11 @@ try {
     await snap();
     await mark('sum' + n, 324, 364);
   }
+  await click('saveLayout');
+  await controller.waitForFunction(()=>document.querySelector('#validation').textContent.includes('positions saved'));
   await table.evaluate(() => window.draw());
+  await click('validate');
+  await controller.waitForFunction(()=>document.querySelector('#validation').textContent.includes('Ready'));
   async function arm() {
     await click('watch');
     await controller.click('#verify [value=yes]');
@@ -196,6 +200,7 @@ try {
   const clicks = n => table.waitForFunction(n => window.clicks.length >= n, n, { timeout: 6000 });
   await draws([['2'],[],['5','6']], 'deal');
   await dealt(3);
+  assert.match(await controller.innerText('#confidence'), /Template match.*%/);
   await draws([['2','4','3','8'],[],['5','6']], 'deal');
   await dealt(6);
   assert.deepEqual(await table.evaluate(() => window.clicks), []);
@@ -269,7 +274,10 @@ try {
   await click('configure');
   await snap();
   for (const [i, key] of ['dealer','player','other1'].entries()) await mark(key, 42, 32 + i * 70, 400, 39);
-  await mark('open', 54, 364);
+  await controller.selectOption('#target','open');
+  await controller.waitForFunction(()=>!document.querySelector('#reuse').disabled);
+  await click('reuse');
+  await controller.waitForSelector('#tile-open');
   await table.evaluate(() => window.draw());
   await click('watch');
   await controller.click('#verify [value=yes]');
