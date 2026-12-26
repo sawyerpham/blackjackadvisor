@@ -258,8 +258,9 @@ fn main() {
                 .build()?;
             Updates::start(app.handle());
             if test {
+                // The first launch of a new copy can wait on the system's scan of the bundled browser.
                 std::thread::spawn(|| {
-                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    std::thread::sleep(std::time::Duration::from_secs(150));
                     eprintln!("Desktop check timed out");
                     std::process::exit(1);
                 });

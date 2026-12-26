@@ -65,7 +65,7 @@ async function move(from, to) {
 
 function checkPackage(exe, stage) {
   execFileSync(exe, ['--self-test'], {
-    cwd: stage, stdio: 'inherit', env: { ...process.env, BJ_TEST_RUNTIME: path.join(stage, 'test-data') },
+    cwd: stage, stdio: ['ignore', 'inherit', 'pipe'], env: { ...process.env, BJ_TEST_RUNTIME: path.join(stage, 'test-data') },
   });
 }
 
