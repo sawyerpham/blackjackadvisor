@@ -16,6 +16,10 @@ button,select,.label{color:#fff;background:#153435;padding:10px;font:600 15px sy
 button{cursor:pointer}button:hover{background:#214b49}
 #next{background:#83e0bd;color:#092e28}#state{color:#abefca;font-weight:bold}
 p{line-height:1.55;color:#c6ddd9}#actions{height:44px}
+@media(max-height:620px){
+ main{padding:8px}section{margin:8px 0;padding:8px}h2{margin:3px 0}.hand{height:58px}
+ #actions{height:42px}.card small{font-size:13px}button,select,.label{padding:7px}
+}
 </style>
 <main>
 <header><h1>Practice table</h1><span>Offline · No money</span><select id="variant" aria-label="Practice scenario"><option>Hard eleven</option><option>Soft eighteen</option><option>Pair of eights</option></select></header>

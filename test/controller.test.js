@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { chromium } from 'playwright';
+import { practicePage } from '../bridge/practice.js';
 import { tableTransport } from '../bridge/transport.js';
 import { fromRoot } from '../bridge/paths.js';
 import { autoLayout, placeWindow } from '../bridge/workspace.js';
@@ -97,6 +98,7 @@ try {
   await controller.exposeFunction('nativeCall', async (name, args) => {
     try {
       if (name === 'initialize') return { result: (await dispatch({ op: 'stop', reason: 'layout' }), false) };
+      if (name === 'compact') return {result:null};
       if (name === 'update_status') return { result: ['', false] };
       if (name === 'frame') {
         const { image,...meta } = await dispatch({ op:'frame', clip:args.clip });
@@ -381,6 +383,32 @@ try {
   await controller.waitForFunction(() => document.querySelector('#phase').textContent === 'OFF');
   assert.match(await controller.innerText('#message'), /disabled or obscured/);
   assert.deepEqual(await table.evaluate(() => window.clicks), []);
+  await table.route('https://practice.invalid/**',route=>route.fulfill({contentType:'text/html',body:practicePage}));
+  await table.goto('https://practice.invalid/');
+  await inFolder('practice.invalid');
+  await controller.locator('#options').evaluate(el => el.open = true);
+  assert.equal(await controller.inputValue('[name=mode]'),'manual');
+  await click('configure');
+  await snap();
+  for (const key of ['dealer','player','other1','open']) {
+    await click('reuse');
+    await controller.waitForSelector('#tile-'+key);
+  }
+  await click('watch');
+  await controller.click('#verify [value=yes]');
+  await controller.waitForFunction(()=>document.querySelector('#message').textContent.includes('Manual advice'));
+  await table.click('#next');
+  await dealt(5);
+  await controller.waitForFunction(()=>document.querySelector('#playaction').textContent==='DOUBLE');
+  await controller.fill('#ranks','10 8');
+  await click('correct');
+  await controller.waitForFunction(()=>document.querySelector('#playaction').textContent==='STAND');
+  assert.match(await controller.innerText('#stats'),/^5\//);
+  await click('compact');
+  await controller.waitForSelector('body.compact');
+  assert.ok(await controller.isVisible('#halt'));
+  await click('compact');
+  await click('halt');
   assert.deepEqual(errors, []);
   console.log('PASS — calibrated Auto modes, manual takeover, balance reads, limits, navigation, history, replay and casino switching.');
 } catch (err) {
