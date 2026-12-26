@@ -7,7 +7,7 @@
   "app": {
     "withGlobalTauri": true,
     "windows": [
-      { "create": false, "label": "main", "title": "Blackjack Advisor", "url": "auto.html", "width": 580, "height": 825, "minWidth": 400, "minHeight": 380 }
+      { "create": false, "label": "main", "title": "Blackjack Advisor", "url": "index.html", "width": 580, "height": 825, "minWidth": 400, "minHeight": 380 }
     ],
     "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'" }
   },

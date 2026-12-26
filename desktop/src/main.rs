@@ -58,9 +58,7 @@ impl Bridge {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        cmd.current_dir(&root)
-            .arg("tools/table-bridge.js")
-            .arg(data);
+        cmd.current_dir(&root).arg("bridge/main.js").arg(data);
         if test {
             cmd.arg("--self-test");
         }
@@ -233,7 +231,7 @@ fn main() {
                 app.path().app_local_data_dir()?
             };
             let runtime = resources
-                .join("tools/table-bridge.js")
+                .join("bridge/main.js")
                 .is_file()
                 .then(|| runtime::Runtime::new(&resources, &local));
             if test && std::env::var_os("BJ_TEST_RUNTIME").is_some() {
@@ -254,7 +252,7 @@ fn main() {
                     matches!(
                         (url.scheme(), url.host_str()),
                         ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
-                    ) && url.path() == "/auto.html"
+                    ) && matches!(url.path(), "/" | "/index.html")
                 })
                 .visible(!test)
                 .build()?;

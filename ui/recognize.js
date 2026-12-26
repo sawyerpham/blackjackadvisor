@@ -104,64 +104,30 @@ function classify(shape, samples) {
 }
 
 /**
- * Build a reader with per-session corrections for recognizing card ranks and numeric table
- * displays.
+ * Build a reader for numeric table displays that returns digits or null for an uncertain
+ * reading. Rust reads the card ranks.
  */
-export function createReader() {
+export function createNumberReader() {
   const samples = builtIn ??= references();
-  const taught = [];
-  return {
-    /** Store a labeled glyph in this reader so later frames can use the player's correction. */
-    teach(shape, rank) {
-      taught.unshift({ ...shape, rank });
-      if (taught.length > 100) taught.pop();
-    },
-    /**
-     * Read a numeric crop with the selected contrast and precision and return digits or null
-     * for an uncertain display.
-     */
-    number(image, light = false, decimals = 0) {
-      const boxes = components(image, light, true);
-      if (!boxes.length || boxes.length > 15 || boxes[0].h < 8) return null;
-      let digits = '';
-      const { y, h } = boxes[0];
-      for (const b of boxes) {
-        if (!b.x || !b.y || b.x + b.w === image.width || b.y + b.h === image.height) return null;
-        if (b.h < h * 0.52 && b.w < h * 0.4 && b.y > y + h * 0.55) {
-          digits += '.';
-          continue;
-        }
-        if (Math.abs(b.h - h) > h * 0.25 || Math.abs(b.y - y) > h * 0.25) return null;
-        const digit = classify(signature(b, image.width), samples);
-        if (!/^[0-9]$/.test(digit)) return null;
-        digits += digit;
+  return (image, light = false, decimals = 0) => {
+    const boxes = components(image, light, true);
+    if (!boxes.length || boxes.length > 15 || boxes[0].h < 8) return null;
+    let digits = '';
+    const { y, h } = boxes[0];
+    for (const b of boxes) {
+      if (!b.x || !b.y || b.x + b.w === image.width || b.y + b.h === image.height) return null;
+      if (b.h < h * 0.52 && b.w < h * 0.4 && b.y > y + h * 0.55) {
+        digits += '.';
+        continue;
       }
-      const valid = decimals === 2 ? /^(?:\d+|\d{1,3}(?:\.\d{3})+)\.\d{2}$/
-        : /^(?:\d+|\d{1,3}(?:\.\d{3})+)$/;
-      return valid.test(digits) ? digits.replaceAll('.', '') : null;
-    },
-    read(image, light = false) {
-      const found = components(image, light).map(box => {
-        const shape = signature(box, image.width);
-        const match = taught.find(s => distance(shape, s) < 0.025);
-        return { ...box, shape, rank: match?.rank ?? classify(shape, samples) };
-      });
-      const cards = [];
-      for (let i = 0; i < found.length; i++) {
-        const a = found[i], b = found[i + 1];
-        if (a.rank === '-') continue;
-        if (b && a.rank === '1' && b.rank === '0' &&
-            b.x - a.x - a.w < a.h * 0.5 && Math.abs(b.y - a.y) < a.h * 0.25 &&
-            Math.abs(b.h - a.h) < a.h * 0.25) {
-          cards.push({ x: a.x, y: a.y, w: b.x + b.w - a.x, h: a.h, rank: 'T' });
-          i++;
-        } else {
-          if (a.rank === '1' || a.rank === '0') a.rank = '?';
-          cards.push(a);
-        }
-      }
-      return cards;
-    },
+      if (Math.abs(b.h - h) > h * 0.25 || Math.abs(b.y - y) > h * 0.25) return null;
+      const digit = classify(signature(b, image.width), samples);
+      if (!/^[0-9]$/.test(digit)) return null;
+      digits += digit;
+    }
+    const valid = decimals === 2 ? /^(?:\d+|\d{1,3}(?:\.\d{3})+)\.\d{2}$/
+      : /^(?:\d+|\d{1,3}(?:\.\d{3})+)$/;
+    return valid.test(digits) ? digits.replaceAll('.', '') : null;
   };
 }
 

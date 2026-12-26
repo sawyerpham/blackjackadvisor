@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 
-/** Resolve an element or ID to the dashboard node targeted by a display update. */
+/** Resolve an element or ID to the page node targeted by a display update. */
 function el(node) { return typeof node === 'string' ? $(node) : node; }
 function setText(node, s) {
   const n = el(node);
@@ -18,18 +18,14 @@ const rankLabel = (r) => (r === 'T' ? '10' : r);
 const PLAY_LABEL = { hit: 'HIT', stand: 'STAND', double: 'DOUBLE', split: 'SPLIT',
                      surrender: 'SURRENDER', bust: 'BUST' };
 
-/**
- * Return a short explanation of the recommended play using the decision margin and count
- * trust.
- */
-function playReason(p, trusted) {
+/** Return a short explanation of the recommended play using the decision margin. */
+function playReason(p) {
   if (p.action === 'bust') return 'over 21 — the hand is done';
   if (p.isBlackjack) return 'pays 3:2 — nothing to decide';
   const m = p.margin || 0;
-  const base = m < 0.005
+  return m < 0.005
     ? `barely better than the alternative (+${(m * 100).toFixed(2)}% of your bet) — close call`
     : `beats the next-best action by ${(m * 100).toFixed(1)}% of your bet`;
-  return trusted ? base : `${base}  ·  shoe untrusted, so this is basic strategy, not a deviation`;
 }
 
 $('playrow').innerHTML = `
@@ -40,11 +36,8 @@ $('playrow').innerHTML = `
     </div>
 `;
 
-/**
- * Update the shared action panel from the current recommendation, trust flag and dashboard
- * mode.
- */
-function renderPlay(p, trusted, screen = false) {
+/** Update the action panel from the current recommendation, or hide it without one. */
+function renderPlay(p) {
   const row = $('playrow');
   if (!p) { row.style.display = 'none'; return; }
   row.style.display = 'flex';
@@ -52,7 +45,7 @@ function renderPlay(p, trusted, screen = false) {
   if (p.thinking || !p.action) {
     setText($('playaction'), '…');
     $('playaction').className = 'p-thinking';
-    setText($('playwhy'), screen ? 'Evaluating visible cards…' : 'working out the exact play from what is left in the shoe');
+    setText($('playwhy'), 'Evaluating visible cards…');
     setText($('playev'), '');
     return;
   }
@@ -60,8 +53,7 @@ function renderPlay(p, trusted, screen = false) {
   setText($('playaction'), p.isBlackjack ? 'BLACKJACK' : (PLAY_LABEL[p.action] || p.action));
   $('playaction').className = p.isBlackjack ? 'p-bj' : 'p-' + p.action;
 
-  setText($('playwhy'), screen && p.action === 'stand' && !Object.keys(p.ev).length
-    ? '21 after splitting' : playReason(p, trusted));
+  setText($('playwhy'), playReason(p));
 
   setHTML('playev', Object.entries(p.ev)
     .sort((a, b) => b[1] - a[1])

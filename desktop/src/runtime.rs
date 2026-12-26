@@ -11,7 +11,7 @@ pub const CHROME: &str = if cfg!(windows) {
 };
 
 pub fn id() -> &'static str {
-    include_str!("../runtime-id.txt").trim()
+    include_str!("../runtime/runtime-id.txt").trim()
 }
 
 pub struct Runtime {

@@ -1,18 +1,8 @@
 node_modules/
-
-.profile/
-.edge-profile/
-
 data/
-
-overnight.log
-overnight.err.log
-overnight.pid
-
-local.config.js
-
-CLAUDE.md
+artifacts/
 
 desktop/target/
 desktop/gen/
-desktop/target-build.log
+
+CLAUDE.md

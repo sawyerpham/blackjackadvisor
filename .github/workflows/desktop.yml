@@ -45,22 +45,17 @@ jobs:
           key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock') }}
       - run: npm ci --ignore-scripts
       - run: npx playwright install chromium
-      - name: Check the engine and screen reader
+      - name: Test the app, solver parity and simulated table
         run: npm test
-      - run: npm run test:screen
-      - name: Test simulated wagers, history, input isolation and displays
-        run: npm run test:auto
-      - name: Test native UI, Rust decisions and solver parity
-        run: npm run test:desktop
       - name: Package and test the bundled application
-        run: npm run build:desktop
+        run: npm run build
       - name: Test signed updates with a disposable key
         working-directory: desktop
         run: cargo test --locked --release --features update-test --bin blackjack-advisor
       - name: Verify Windows installation and removal
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./tools/test-installer.ps1
+        run: ./scripts/test-installer.ps1
       - name: Archive signed Mac app
         if: runner.os == 'macOS'
         run: |
@@ -99,7 +94,7 @@ jobs:
       - name: Sign packages and write the update manifest
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: node tools/release.js artifacts "$GITHUB_REF_NAME"
+        run: node scripts/release.js artifacts "$GITHUB_REF_NAME"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

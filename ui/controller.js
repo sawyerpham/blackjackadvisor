@@ -1,0 +1,645 @@
+import { modes, live, guardTargets, checkReading, splitStatus, Acknowledgement, Limits } from './guards.js';
+import { casinoFolders } from './history.js';
+import { createNumberReader } from './recognize.js';
+import { readHands, start } from './desktop.js';
+import { AutoSession, display, targets, matches, distinctive } from './state.js';
+
+const form = $('config'), canvas = $('frame'), context = canvas.getContext('2d', { willReadFrequently: true });
+const readNumber = createNumberReader();
+let request, approved, armedAt, cfg, regions, labels, source, drag, session, run = 0, armed = false, latest;
+let boxes = {}, samples = {}, profiles = [], activeHost = '';
+const call = (op, args = {}) => window.tableControl({ op, ...args });
+const message = text => setText('message', text);
+const info = frame => ({ generation: frame.generation, id: frame.id });
+const fields = [...form.elements].filter(el => el.name);
+const options = () => Object.fromEntries(fields.map(el => [el.name, el.type === 'checkbox' ? el.checked : el.value]));
+
+function log(text) {
+  const row = document.createElement('li');
+  row.textContent = new Date().toLocaleTimeString() + ' · ' + text;
+  $('log').prepend(row);
+  $('log').children[30]?.remove();
+}
+
+function settings() {
+  if (!form.reportValidity()) return;
+  const s = options();
+  for (const k of ['decks', 'limit', 'rounds', 'budget', 'others', 'cut', 'timeout', 'freeze', 'precision', 'streak', 'minutes', 'seconds']) s[k] = Number(s[k]);
+  if (s.mode === 'manual') {
+    Object.assign(s, { limit: 1, minimum: 1, budget: 0, rounds: 0, cut: s.decks * 52 - 13 });
+  }
+  s.spot = s.workflow === 'spot';
+  for (const k of ['minimum','maxBet','floor','profit','loss','drawdown']) {
+    s[k] = Math.round(Number(s[k]) * 100);
+    if (!Number.isSafeInteger(s[k])) { message('Amount too large.'); return; }
+  }
+  if (!s.name.trim()) { message('Enter a casino or table name.'); return; }
+  if (s.cut > s.decks * 52 - 13) { message('Reduce the observation limit for this deck count.'); return; }
+  return s;
+}
+
+function listProfiles({ profiles: local, legacy }) {
+  profiles = [...local, ...legacy];
+  $('saved').replaceChildren(new Option('New setup', ''));
+  profiles.forEach((p, i) => $('saved').add(new Option((activeHost && i >= local.length ? 'Unfiled · ' : '') + p.name, String(i))));
+}
+
+function modeHelp() {
+  const mode = form.elements.mode.value;
+  setText('modeHelp', {
+    manual: 'Advice and counting only. No clicks or automated limits.',
+    shadow: 'Record hypothetical bets and decisions on visible hands. No clicks.',
+    semi: 'Approve each opening amount, double and split. Auto plays the remaining decisions.',
+    bet: 'Auto places the opening wager. You play the hand.',
+    play: 'Place your own bet. Auto reads its amount and plays your hand.',
+    full: 'Auto places wagers and plays hands. You can take over at any time.',
+  }[mode]);
+  $('betHelp').hidden = mode === 'manual';
+  $('guards').hidden = !live(mode);
+  for (const el of $('guards').querySelectorAll('input,select')) el.disabled = !live(mode);
+  for (const key of ['minimum','limit','rounds','budget','cut','workflow','confirm','seat','cancel','playAnyway']) {
+    const el = form.elements[key];
+    el.disabled = el.parentElement.hidden = mode === 'manual';
+  }
+  $('undo').hidden = !live(mode) || mode === 'play';
+  $('start').hidden = mode === 'manual';
+  $('start').textContent = mode === 'shadow' ? 'Start Shadow' : 'Enable clicks';
+}
+modeHelp();
+
+$('saved').onchange = () => {
+  const saved = profiles[$('saved').value];
+  const id = $('saved').value;
+  form.reset();
+  $('saved').value = id;
+  if (saved) for (const el of fields) {
+    if (saved[el.name] != null) el[el.type === 'checkbox' ? 'checked' : 'value'] = saved[el.name];
+  }
+  modeHelp();
+};
+
+$('save').onclick = async () => {
+  if (!settings()) return;
+  try {
+    const library = await call('save', { host: activeHost, settings: options() });
+    if (library.host !== activeHost) return;
+    listProfiles(library);
+    $('saved').value = String(profiles.findIndex(s => s.name === options().name));
+    message('Saved settings in ' + (activeHost || 'Unfiled') + '. Button images last for this session only.');
+  } catch (err) { message(err.message); }
+};
+
+function resetSamples() {
+  setText('health', '');
+  samples = {};
+  boxes = {};
+  source = null;
+  canvas.width = 0;
+  $('stage').hidden = true;
+  $('watch').disabled = true;
+  $('samples').replaceChildren();
+  $('selection').hidden = true;
+}
+form.onchange = () => {
+  modeHelp();
+  setText('diagnostic', '');
+  resetSamples();
+  $('calibrate').hidden = true;
+};
+form.oninput = form.onchange;
+form.onsubmit = e => {
+  e.preventDefault();
+  const s = settings();
+  if (!s) return;
+  cfg = s;
+  resetSamples();
+  regions = { ...targets(cfg), ...guardTargets(cfg) };
+  labels = { ...regions.hands, ...regions.buttons, ...regions.markers, ...regions.numbers };
+  $('target').replaceChildren(...Object.entries(labels).map(([id, name]) => new Option(name, id)));
+  $('options').open = false;
+  $('calibrate').hidden = false;
+  progress();
+  message('Take a screenshot of the table, then draw each requested region.');
+};
+
+function progress() {
+  const next = Object.keys(labels).find(k => !boxes[k]);
+  $('watch').disabled = !!next;
+  setText('progress', Object.keys(boxes).length + ' / ' + Object.keys(labels).length);
+  setText('health', next ? 'Missing · ' + labels[next] : 'All regions captured · waiting for a stable reading.');
+  if (next) $('target').value = next;
+  $('target').onchange();
+  if (!next) message('Ready. Watch only from the first betting window of a newly shuffled shoe.');
+}
+$('target').onchange = () => {
+  const k = $('target').value;
+  setText('hint', k.startsWith('sum') ? (boxes.sum0 ? 'Capture the new amount, then click the still to reuse the empty total region.' : 'Frame the empty wager total with room for every amount.')
+    : k === 'selected' ? 'Capture the selected chip, then click the still to reuse the chip region.'
+    : k === 'open' ? 'Use a stable label visible only during betting. Exclude countdown digits.'
+    : k === 'spot' ? 'Choose a fixed part of the clickable spot that stays visible as chips stack.'
+    : k in regions.numbers ? 'Frame digits only with padding, no currency symbol or label. Use a fixed decimal format.'
+    : k in regions.markers ? 'Select a distinctive, stable label. The table name, stakes and seat markers must stay visible throughout play.'
+    : k in regions.hands ? 'Keep totals, suit symbols and neighboring seats outside the rank strip.'
+    : 'Draw a tight box around the enabled control or indicator. Include distinctive text or artwork.');
+};
+$('clear').onclick = () => { resetSamples(); progress(); message('Screenshots forgotten.'); };
+
+async function frame() {
+  const shot = await call('frame');
+  if (shot.host !== activeHost) throw new Error('Casino changed. Check the active setup.');
+  if (source && (shot.generation !== source.generation || shot.size !== source.size || shot.host !== source.host)) {
+    throw new Error('Navigation, scrolling or resize detected. Forget screenshots and recalibrate.');
+  }
+  const image = new Image();
+  image.src = 'data:image/png;base64,' + shot.png;
+  await image.decode();
+  if (!source) source = { generation: shot.generation, size: shot.size, host: shot.host };
+  if (canvas.width !== image.width || canvas.height !== image.height) {
+    canvas.width = image.width;
+    canvas.height = image.height;
+  }
+  context.drawImage(image, 0, 0);
+  setText('host', shot.host);
+  return { ...info(shot), reason: shot.reason };
+}
+
+$('capture').onclick = async () => {
+  $('capture').disabled = $('watch').disabled = true;
+  try {
+    await frame();
+    $('stage').hidden = false;
+    message('Still captured. Select a target and drag around it.');
+  } catch (err) { message(err.message); }
+  finally {
+    $('capture').disabled = false;
+    $('watch').disabled = !Object.keys(labels).every(k => boxes[k]);
+  }
+};
+
+function point(e) {
+  const rect = canvas.getBoundingClientRect();
+  return [Math.round(canvas.width * Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))),
+    Math.round(canvas.height * Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)))];
+}
+function box(e) {
+  const [x, y] = point(e);
+  return { x: Math.min(x, drag[0]), y: Math.min(y, drag[1]), w: Math.abs(x - drag[0]), h: Math.abs(y - drag[1]) };
+}
+const crop = b => context.getImageData(b.x, b.y, b.w, b.h);
+canvas.onpointerdown = e => {
+  if (e.button || !e.isPrimary || $('capture').disabled || session) return;
+  drag = point(e);
+  canvas.setPointerCapture(e.pointerId);
+};
+canvas.onpointermove = e => {
+  if (!drag) return;
+  const b = box(e);
+  $('selection').hidden = false;
+  Object.assign($('selection').style, {
+    left: b.x / canvas.width * 100 + '%', top: b.y / canvas.height * 100 + '%',
+    width: b.w / canvas.width * 100 + '%', height: b.h / canvas.height * 100 + '%',
+  });
+};
+canvas.onpointercancel = () => { drag = null; $('selection').hidden = true; };
+canvas.onpointerup = e => {
+  if (!drag) return;
+  const k = $('target').value;
+  const b = (k !== 'sum0' && k.startsWith('sum') && boxes.sum0) || (k === 'selected' && boxes.chip) || box(e);
+  canvas.onpointercancel();
+  if (b.w < 10 || b.h < 10) return message('Draw a larger region.');
+  if (k.startsWith('sum') && k !== 'sum0' && !boxes.sum0) return message('Capture the empty wager total first.');
+  if (k === 'selected' && !boxes.chip) return message('Capture the unselected chip first.');
+  if (['hit','stand','double','split','surrender','chip','spot','confirm','cancel'].includes(k)) {
+    for (const [id, a] of Object.entries(boxes)) {
+      if (id === k || !['hit','stand','double','split','surrender','chip','spot','confirm','cancel'].includes(id)) continue;
+      const betting = key => ['chip','spot','confirm','cancel'].includes(key);
+      if (betting(k) === betting(id) && b.x < a.x + a.w && a.x < b.x + b.w &&
+          b.y < a.y + a.h && a.y < b.y + b.h) return message('Separate controls in the same phase cannot overlap.');
+    }
+  }
+  if (k in regions.hands) {
+    for (const [id, a] of Object.entries(boxes)) {
+      if (id !== k && id in regions.hands && b.x < a.x + a.w && a.x < b.x + b.w &&
+          b.y < a.y + a.h && a.y < b.y + b.h) return message('Hand regions cannot overlap.');
+    }
+  } else if (!(k in regions.numbers)) {
+    const pixels = crop(b).data;
+    if (!distinctive(pixels)) return message('Include a label or icon so the control can be distinguished.');
+    for (const [id, data] of Object.entries(samples)) {
+      if (id !== k && !(k in regions.markers) && !(id in regions.markers) && matches(data, pixels)) return message('Duplicate of ' + labels[id] + '. Check the capture.');
+    }
+    if (k === 'sum0' || k === 'chip') {
+      for (const id of Object.keys(samples)) {
+        if (k === 'sum0' ? id.startsWith('sum') && id !== k : id === 'selected') {
+          delete boxes[id];
+          delete samples[id];
+          $('tile-' + id)?.remove();
+        }
+      }
+    }
+    samples[k] = pixels;
+  }
+  boxes[k] = b;
+  const tile = document.createElement('button');
+  tile.id = 'tile-' + k;
+  tile.textContent = labels[k];
+  tile.onclick = () => { $('target').value = k; $('target').onchange(); };
+  const preview = document.createElement('canvas');
+  preview.width = b.w;
+  preview.height = b.h;
+  preview.getContext('2d').putImageData(crop(b), 0, 0);
+  tile.append(preview);
+  if ($(tile.id)) $(tile.id).replaceWith(tile);
+  else $('samples').append(tile);
+  message(labels[k] + ' captured.');
+  progress();
+};
+
+$('simulate').onclick = async () => {
+  const s = settings();
+  if (!s) return;
+  try {
+    const lines = [];
+    for (const [player, dealer] of [[['T','6'],'T'], [['5','6'],'6'], [['A','7'],'9']]) {
+      const counts = {};
+      for (const rank of [dealer, ...player]) counts[rank] = (counts[rank] || 0) + 1;
+      const score = await call('score', { counts, settings: s, dealer: [dealer], cards: player,
+        seated: false, playAnyway: s.playAnyway, limit: s.limit });
+      lines.push(player.join(' ') + ' vs ' + dealer + ' → ' + score.play.action);
+    }
+    const limits = new Limits(s, s.minimum * s.budget);
+    setText('diagnostic', 'Simulation · ' + lines.join(' / ') + ' · ' +
+      (limits.check(2 * s.minimum) || '1u plus a double fits the test budget.') + ' No live calibration tested.');
+  } catch (err) { setText('diagnostic', err.message); }
+};
+
+async function read() {
+  const crops = Object.entries(regions.hands).map(([id]) => [id, crop(boxes[id])]);
+  const hands = await readHands(Object.fromEntries(crops), cfg.light);
+  const visible = new Set(Object.keys(samples).filter(k => matches(samples[k], crop(boxes[k]).data)));
+  const numbers = {};
+  for (const id of Object.keys(regions.numbers)) {
+    const digits = readNumber(crop(boxes[id]), cfg.lightNumbers, id === 'balance' ? cfg.precision : 0);
+    numbers[id] = digits == null ? null : Number(digits);
+    if (id === 'balance' && digits != null) {
+      numbers[id] = cfg.precision === 2 ? (digits.length >= 3 ? Number(digits) : null) : Number(digits) * 100;
+    }
+  }
+  const { timer, ...stable } = numbers;
+  return { hands, visible, numbers, key: JSON.stringify([hands, [...visible], stable]) };
+}
+
+function stop(reason, code) {
+  request = approved = null;
+  $('approve').hidden = true;
+  run++;
+  armed = false;
+  session = latest = null;
+  call('stop', { reason: code }).catch(() => setText('historyError', 'Could not finalize history. Check the table and storage.'));
+  setText('phase', 'OFF');
+  $('halt').disabled = $('start').disabled = $('undo').disabled = true;
+  $('watch').disabled = false;
+  $('calibrate').hidden = $('options').hidden = false;
+  $('stage').hidden = true;
+  canvas.width = 0;
+  renderPlay(null);
+  message(reason);
+  log(reason);
+}
+$('halt').onclick = () => stop('Auto stopped. Check outstanding wagers manually.', 'manual');
+window.addEventListener('keydown', e => { if (session && e.key === 'Escape') $('halt').click(); });
+window.addEventListener('pagehide', () => { if (session) $('halt').click(); });
+
+async function verify(text) {
+  const dialog = $('verify');
+  const token = run;
+  setText('question', text);
+  dialog.returnValue = '';
+  dialog.showModal();
+  await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+  return token === run && dialog.returnValue === 'yes';
+}
+
+$('watch').onclick = async () => {
+  if (!await verify('Start a fresh shoe? Confirm that betting is open, the bet is zero, all seats are covered and no cards have been dealt since the shuffle.')) return;
+  session = new AutoSession(cfg);
+  modeHelp();
+  setText('risk', '');
+  $('halt').disabled = false;
+  $('calibrate').hidden = $('options').hidden = true;
+  $('watch').disabled = true;
+  setText('phase', 'WATCH ONLY');
+  setText('stats', '');
+  setText('hands', '');
+  message('Checking the empty table…');
+  tick(++run);
+};
+
+$('start').onclick = async () => {
+  if (!latest || !session || armed || $('start').disabled || cfg.mode === 'manual') return;
+  const shadow = cfg.mode === 'shadow';
+  if (!shadow && !await verify(modes[cfg.mode] + ' on ' + source.host + '?\n' + cfg.name + ' · ' +
+      cfg.currency + ' · 1u = ' + display(cfg.minimum) + ' · opening cap ' + cfg.limit + 'u\nCheck balance ' +
+      display(latest.balance) + ' and table labels. Up to ' + cfg.rounds + ' hands and ' +
+      display(cfg.budget * cfg.minimum) + ' in planned wagers. Misreads can spend real money.')) return;
+  if (!session || $('start').disabled || armed) return;
+  const token = run;
+  try {
+    await call('arm', { ...latest, settings: cfg, boxes, round: session.shoe.rounds + 1 });
+    if (run !== token) return;
+    armed = true;
+    armedAt = Date.now();
+    $('start').disabled = true;
+    setText('phase', modes[cfg.mode] + (shadow ? ' · NO CLICKS' : ' · ON'));
+    log(shadow ? 'Shadow recording started.' : 'Clicks enabled.');
+  } catch (err) { if (run === token) stop(err.message); }
+};
+
+$('approve').onclick = async () => {
+  const item = request;
+  if (!armed || !item) return;
+  $('approve').hidden = true;
+  try {
+    await call('approve', item);
+    if (request === item) approved = item.id;
+  } catch (err) { if (armed) stop(err.message); }
+};
+
+function approvalNeeded(round, step) {
+  if (cfg.mode !== 'semi') return false;
+  const extra = ['split','double'].includes(step.key);
+  if (!extra && (session.placed || !step.goal)) return false;
+  const id = [round, extra ? step.key : 'opening', step.goal || step.length].join('/');
+  if (approved === id) return false;
+  if (request?.id !== id) {
+    request = { round, step, id };
+    $('approve').textContent = 'Approve ' + (extra ? step.key : 'opening') + ' · ' +
+      display((extra ? session.placed : step.goal) * cfg.minimum);
+    $('approve').hidden = false;
+  }
+  return true;
+}
+
+let cancelRequested = false;
+$('undo').onclick = async () => {
+  if (session && armed && await verify('Click the calibrated cancel / undo control once, then stop? Verify any remaining amount yourself.')) {
+    cancelRequested = true;
+    $('undo').disabled = true;
+  }
+};
+
+function displayTable(hands, stats) {
+  setText('hands', Object.entries(hands).map(([k, h]) => regions.hands[k].split(' ·')[0] + ' ' +
+    (h.map(rankLabel).join(' ') || '—')).join('   /   '));
+  const counts = `${stats.dealt}/${cfg.decks * 52} dealt · RC ${stats.rc} · TC ${stats.tc.toFixed(1)} · Est. edge ${(100 * stats.edge).toFixed(2)}%`;
+  const bet = ` · ${stats.action} · ${stats.units}u (${display(stats.units * cfg.minimum)}) · Used ${session.committed}/${cfg.budget}u`;
+  setText('stats', counts + (cfg.mode === 'manual' ? '' : bet));
+  renderPlay(stats.play);
+}
+
+/**
+ * Read and score stable frames for the active run token until the user stops or the table
+ * becomes unreliable.
+ */
+async function tick(token) {
+  let previous, scoreKey, stats, pending, uncertain = 0, lastTime = Date.now(), stableAt = lastTime;
+  let shadowUnits = 0, shadowRound = 0;
+  let changedAt = lastTime, lastView, manualUnits, lastNote, lastShadow, splitAt;
+  const ack = new Acknowledgement(cfg.timeout);
+  cancelRequested = false;
+  function note(text, data = {}) {
+    if (!armed || token !== run || text === lastNote && !data.misread) return;
+    lastNote = text;
+    call('note', { text, data: { ...data, round: session.shoe.rounds + 1 } })
+      .catch(() => { if (token === run) stop('Cannot write diagnostics. Check history storage.'); });
+  }
+  function hold(text) {
+    message(text);
+    note(text);
+  }
+  while (token === run) {
+    try {
+      const wasArmed = armed;
+      const shot = await frame();
+      if (token !== run) return;
+      if (wasArmed && armed && shot.reason) return stop('Auto off · ' + shot.reason + '. Manual control.');
+      if (Date.now() - lastTime > 4000) throw new Error('Capture gap. Count stopped.');
+      lastTime = Date.now();
+      if (lastTime - stableAt > 4000) throw new Error('No stable reading for four seconds.');
+      const snapshot = await read();
+      if (token !== run) return;
+      const { hands, visible, numbers, key } = snapshot;
+      const open = visible.has('open'), clicking = live(cfg.mode);
+      const view = key + '/' + numbers.timer;
+      if (view !== lastView) { changedAt = lastTime; lastView = view; }
+      if (armed && clicking && lastTime - Math.max(changedAt, armedAt) >= cfg.freeze * 1000) {
+        note('Frozen readings');
+        return stop('Table readings frozen. Check the connection.', 'timeout');
+      }
+      if (splitAt) {
+        const status = splitStatus(visible);
+        if (status.startsWith('Split') && lastTime - splitAt < cfg.timeout * 1000) {
+          message('Split sent · manual control. Checking the active highlight.');
+          await new Promise(r => setTimeout(r, 200));
+          continue;
+        }
+        note(status);
+        return stop(status + '. Play both hands manually.', 'split');
+      }
+      latest = { ...shot, balance: numbers.balance };
+      const issue = clicking ? checkReading(cfg, snapshot) : null;
+      const sums = [...visible].filter(k => k.startsWith('sum'));
+      const amount = sums.length === 1 ? Number(sums[0].slice(3)) : null;
+      const missing = key.includes('?');
+      setText('health', missing ? 'Check ranks · ' + Object.keys(hands).filter(k => hands[k].includes('?')).join(', ')
+        : issue || (clicking ? 'Labels matched · Balance ' + display(numbers.balance) +
+          (cfg.seconds ? ' · Timer ' + (numbers.timer ?? 'unreadable') : '') : 'Read only · ' + modes[cfg.mode]));
+      if (!armed) $('start').disabled = true;
+      $('undo').disabled = !armed || !cfg.cancel || !session.placed || !open || !visible.has('cancel');
+      if (visible.has('shuffle')) return stop('Shuffle detected. Watch the next fresh shoe.', 'shuffle');
+      if (missing) {
+        previous = null;
+        renderPlay(null);
+        message('Uncertain rank. Holding clicks.');
+        if (!uncertain) note('Uncertain rank', { misread: true });
+        if (++uncertain >= 3) return stop('Uncertain cards. Count stopped.', 'uncertain');
+      } else if (previous !== key) {
+        uncertain = 0;
+        previous = key;
+        renderPlay(null);
+        message('Checking table…');
+      } else {
+        stableAt = lastTime;
+        if (armed && issue) {
+          note(issue, { misread: true });
+          return stop(issue, 'layout');
+        }
+        if (!session.shoe.started && clicking && amount !== 0) throw new Error('Verify an empty wager before starting.');
+        const before = session.shoe.rounds;
+        session.observe(hands, visible);
+        const round = session.shoe.rounds + 1;
+        if (before !== session.shoe.rounds) {
+          approved = request = manualUnits = null;
+          if (cfg.mode === 'shadow') session.seated = shadowUnits > 0;
+          $('approve').hidden = true;
+        }
+        const dealt = Object.values(session.shoe.counts).reduce((a,b) => a + b, 0);
+        if (armed && clicking && cfg.shoeCounter && numbers.dealt !== dealt) {
+          note('Shoe counter mismatch · possible shuffle or missed card', { misread: true });
+          return stop('Shoe counter mismatch. Verify the shuffle and cards.', 'uncertain');
+        }
+        if (armed && cfg.mode === 'play' && open) {
+          manualUnits = amount;
+          session.entry = stats;
+          session.openCounts = { ...session.shoe.counts };
+        }
+        let adopted;
+        if (armed && cfg.mode === 'play' && !open && !session.placed && manualUnits && hands.player.length >= 2) {
+          session.placed = session.goal = adopted = manualUnits;
+          session.committed += manualUnits;
+          session.roundsBet++;
+          session.phase = 'deal';
+        }
+        if (armed && cfg.mode === 'play' && !open && !session.placed && hands.player.length >= 2) {
+          return stop('Your opening wager could not be verified. Play manually.', 'amount');
+        }
+        const cacheKey = JSON.stringify([round, hands, session.seated]);
+        if (cacheKey !== scoreKey) {
+          scoreKey = cacheKey;
+          stats = null;
+          pending = call('score', { counts: session.shoe.counts, settings: cfg, dealer: hands.dealer,
+            cards: hands.player, seated: session.seated, playAnyway: cfg.playAnyway, limit: cfg.limit });
+          const job = pending;
+          job.then(result => {
+            if (run === token && pending === job) stats = result;
+          }).catch(err => { if (run === token && pending === job) stop(err.message); });
+          note('Cards · ' + Object.entries(hands).map(([k,v]) => k + ' ' + v.join('')).join(' / '),
+            { hands, dealt });
+        }
+        let waiting;
+        if (armed && clicking) {
+          const result = await call('observe', { ...shot, round, hands, visible: [...visible], numbers,
+            observed: session.shoe.hands, manualUnits: adopted, stats: session.entry || {}, counts: session.openCounts || session.shoe.counts,
+            units: adopted || (open && amount === session.placed ? amount : null) });
+          if (token !== run) return;
+          setText('risk', 'Session net ' + display(result.net) + ' · Wagered ' + display(result.used) +
+            ' · Elapsed ' + Math.floor((lastTime - armedAt) / 1000) + 's');
+          if (result.limit) { note(result.limit); return stop(result.limit, 'limit'); }
+          if (sums.length > 1 && open) return stop('Ambiguous wager display.', 'amount');
+          if (open && cfg.mode !== 'play' && amount != null && amount !== session.placed &&
+              !(ack.pending?.add && amount === session.placed - 1)) return stop('Unexpected wager change. Manual control.', 'takeover');
+          waiting = ack.read(snapshot);
+        }
+        if (!stats) {
+          message('Evaluating the table…');
+          await new Promise(resolve => setTimeout(resolve, 120));
+          continue;
+        }
+        displayTable(hands, stats);
+        if (!armed) {
+          $('start').disabled = !open || (clicking && (amount !== 0 || !!issue || (cfg.shoeCounter && numbers.dealt !== dealt))) || session.shoe.clearing;
+          message(issue || (cfg.mode === 'manual' ? 'Manual advice · clicks disabled.' : 'Watch only · ' + stats.action));
+        } else if (cfg.mode === 'shadow') {
+          if (open && shadowRound !== round) {
+            shadowRound = round;
+            shadowUnits = stats.dealt >= cfg.cut || session.roundsBet >= cfg.rounds ||
+              session.committed + 2 * stats.units > cfg.budget ? 0 : stats.units;
+            if (shadowUnits) session.roundsBet++;
+            session.committed += shadowUnits;
+          }
+          const forecast = open ? 'Would wager ' + display(shadowUnits * cfg.minimum) + ' · ' +
+            (shadowUnits !== stats.units ? 'Session limit' : stats.why)
+            : stats.play?.action ? 'Would ' + stats.play.action : 'Observing the deal';
+          const id = round + '/' + forecast + '/' + hands.player.join('');
+          if (id !== lastShadow) {
+            note(forecast, { hypothetical: true, hands, units: open ? shadowUnits : undefined, dealt: stats.dealt });
+            lastShadow = id;
+          }
+          message('Shadow · ' + forecast);
+        } else if ($('verify').open) {
+          hold('Waiting for your confirmation.');
+        } else if (waiting && !cancelRequested) {
+          hold(waiting);
+        } else {
+          const step = cancelRequested ? { key: 'cancel' } : session.inspect({ ...snapshot, stats });
+          if (step.key && !cancelRequested) {
+            const key = await call('next', { session, visible: [...visible], hands, stats });
+            if (token !== run) return;
+            if (key !== step.key) return stop('Rust and controller decisions differ. Check the table manually.', 'uncertain');
+          }
+          if (step.stop) { note(step.stop); return stop(step.stop, session.phase === 'amount' ? 'amount' : 'limit'); }
+          if (step.key) {
+            if (cancelRequested && !(session.placed && open && visible.has('cancel'))) throw new Error('Cancel no longer available.');
+            if (!visible.has(step.key)) throw new Error('Control unavailable.');
+            if (cfg.seconds && (numbers.timer == null || numbers.timer < cfg.seconds)) {
+              note('Timer below minimum');
+              return stop('Too little time to act. Manual control.', 'timeout');
+            }
+            if (approvalNeeded(round, step)) {
+              hold('Waiting for your approval. You can play manually.');
+            } else {
+              if (step.length) step.timing = visible.has('seat') ? 'active seat' :
+                visible.has('early') ? 'early choice' : 'enabled controls';
+              await call('click', { ...shot, step, round, stats, counts: session.shoe.counts });
+              if (token !== run) return;
+              log('Clicked ' + labels[step.key]);
+              if (step.next !== 'select') approved = request = null;
+              $('approve').hidden = true;
+              if (step.key === 'cancel') return stop('Cancel clicked once. Check the remaining wager.', 'cancel');
+              const finish = session.accept(step);
+              if (finish && cfg.splitCheck) splitAt = Date.now();
+              else if (finish) return stop(finish, 'split');
+              ack.sent(step, session.placed);
+              previous = null;
+            }
+          } else {
+            session.accept(step);
+            hold(step.wait || 'Watching the table…');
+          }
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 220));
+    } catch (err) {
+      if (token === run) {
+        const timeout = err.message.includes('timed out');
+        note(timeout ? 'Missing action acknowledgement' : 'Observation or action failed', { failed: true });
+        stop(err.message, timeout ? 'timeout' : 'interrupted');
+      }
+      return;
+    }
+  }
+}
+
+message('Connecting to the table window…');
+try {
+  await start();
+  message('Table connected. Open your game in the separate window and finish arranging it before capture.');
+} catch (err) {
+  form.inert = true;
+  message('Desktop unavailable · ' + String(err));
+  throw err;
+}
+await casinoFolders(call, (library, previous) => {
+  if (previous !== undefined && source) {
+    if (session) stop('Table changed. Check outstanding wagers and recalibrate.');
+    resetSamples();
+    $('calibrate').hidden = true;
+    $('options').open = true;
+  }
+  activeHost = library.host;
+  setText('host', activeHost);
+  if (previous === activeHost) return;
+  listProfiles(library);
+  if (previous || library.profiles.length) {
+    form.reset();
+    resetSamples();
+    $('calibrate').hidden = true;
+    $('options').open = true;
+    if (library.profiles.length === 1) {
+      $('saved').value = '0';
+      $('saved').onchange();
+    }
+  }
+  modeHelp();
+  if (activeHost) message('Active casino · ' + activeHost + '. Check the setup before capturing controls.');
+});
