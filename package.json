@@ -16,7 +16,8 @@
     "postinstall": "playwright install msedge || true",
     "live": "node src/server.js --record",
     "test:screen": "node test/screenbrowser.js",
-    "auto": "node tools/auto.js"
+    "auto": "node tools/auto.js",
+    "test:auto": "node test/autotest.js && node test/autoguards.js && node test/autohistory.js && node test/autobrowser.js"
   },
   "dependencies": {
     "playwright": "^1.49.0"
