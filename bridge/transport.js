@@ -119,7 +119,16 @@ export async function tableTransport(table, directory, healthy = () => true) {
     if (op === 'library') return history.library(host);
     if (op === 'regions') {
       if (host !== command.host) throw new Error('Active casino changed.');
-      return history.layout(host,command.name,command.layout);
+      const layout = history.layout(host,command.name,command.layout);
+      if (layout || host !== 'practice.invalid') return layout;
+      return table.evaluate(() => {
+        const boxes = {};
+        for (const [key,id] of Object.entries({dealer:'dealer',player:'player',other1:'other',open:'state'})) {
+          const {x,y,width,height} = document.getElementById(id).getBoundingClientRect();
+          boxes[key] = {x:Math.floor(x),y:Math.floor(y),w:Math.floor(width),h:key==='open'?Math.floor(height):38};
+        }
+        return {width:innerWidth,height:innerHeight,boxes};
+      });
     }
     if (op === 'review') {
       const releaseReview = await claimClicks();

@@ -749,6 +749,10 @@ async function tick(token) {
   }
 }
 
+$('practice').onclick = async () => {
+  try { await call('practice'); }
+  catch (error) { message(error.message); }
+};
 message('Connecting to the table window…');
 try {
   await start();
@@ -766,6 +770,7 @@ await casinoFolders(call, (library, previous) => {
     $('options').open = true;
   }
   activeHost = library.host;
+  $('practice').hidden = !!activeHost;
   setText('host', activeHost);
   if (previous === activeHost) return;
   listProfiles(library);
@@ -780,5 +785,11 @@ await casinoFolders(call, (library, previous) => {
     }
   }
   modeHelp();
-  if (activeHost) message('Active casino · ' + activeHost + '. Check the setup before capturing controls.');
+  if (activeHost === 'practice.invalid' && !library.profiles.length) {
+    form.elements.name.value = 'Offline practice';
+    form.elements.others.value = '1';
+    form.elements.mode.value = 'manual';
+    modeHelp();
+    message('Practice · Use setup, take a screenshot and confirm each outlined region. Watch the fresh shoe before dealing.');
+  } else if (activeHost) message('Active casino · ' + activeHost + '. Check the setup before capturing controls.');
 });

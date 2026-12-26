@@ -1,3 +1,4 @@
+import { practicePage } from './practice.js';
 import { crash } from './archive.js';
 import { chromium } from 'playwright';
 import { createInterface } from 'node:readline';
@@ -37,6 +38,7 @@ try {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
   } else {
+    await table.route('https://practice.invalid/**',route=>route.fulfill({contentType:'text/html',body:practicePage}));
     await table.setContent('<title>Blackjack · Table</title><body style="background:#101820;color:#edf4f5;font:18px system-ui;padding:8vw"><h1>Table window</h1><p>Open the game using this address bar. Keep the table visible.</p><p>Set up the hand regions and controls in Blackjack Advisor. Auto starts off.</p>');
   }
   transport = await tableTransport(table, directory, () => shortcut?.healthy() === true);
@@ -47,7 +49,10 @@ try {
       const cmd = JSON.parse(line);
       if (practice && ['arm','click'].includes(cmd.op)) throw new Error('Action unavailable.');
       let result;
-      if (cmd.op === 'layout') {
+      if (cmd.op === 'practice' && !practice) {
+        if (!['about:blank','https://practice.invalid/'].includes(table.url())) throw new Error('Practice starts in a blank table window. Restart the app to use it.');
+        await table.goto('https://practice.invalid/');
+      } else if (cmd.op === 'layout') {
         result = bounds && cmd.monitors ? physicalController(screen, bounds, cmd.monitors) : bounds;
       } else if (practice && cmd.op === 'frame') {
         for (let attempt = 1; attempt <= 3; attempt++) {
