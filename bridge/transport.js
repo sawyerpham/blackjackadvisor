@@ -14,11 +14,24 @@ function listenForTakeover() {
 }
 
 /** Bind the safety state and history to one table for the private desktop pipe. */
-export async function tableTransport(table, directory) {
+export async function tableTransport(table, directory, healthy = () => true) {
   const history = new AutoHistory(directory);
   const site = () => table.isClosed() ? '' : casinoHost(table.url());
   let generation = 0, serial = 0, last, safety, release, pendingPointer, reason, allowInput = false;
   let storageError = false, arming = false, armToken = 0;
+  let lastObservation = 0, lastPulse = Date.now();
+  function interlock(now = Date.now()) {
+    if (now < lastPulse || now - lastPulse > 2200) return 'suspend';
+    if (!healthy()) return 'shortcut';
+    if (now - lastObservation > 4500) return 'watchdog';
+  }
+  const watchdog = setInterval(() => {
+    const reason = safety && interlock();
+    if (reason) stop(reason);
+    lastPulse = Date.now();
+  }, 400);
+  watchdog.unref();
+  table.once('close', () => clearInterval(watchdog));
   function stop(code, changed = false) {
     armToken++;
     if (changed) generation++;
@@ -121,11 +134,13 @@ export async function tableTransport(table, directory) {
       const token = ++armToken;
       try {
         if (command.settings.mode !== 'shadow') {
+          if (!healthy()) throw new Error('Test the system stop shortcut before enabling Auto.');
           const guard = new AutoSafety(command.settings, command.boxes, command.balance, command.round);
           const unlock = await claimClicks();
           if (armToken !== token) { unlock(); throw new Error('Table changed during activation.'); }
           release = unlock;
           carryOver(history.store(host), guard.limits);
+          lastObservation = Date.now();
           safety = guard;
           allowInput = guard.cfg.mode === 'play';
         }
@@ -136,7 +151,13 @@ export async function tableTransport(table, directory) {
       return;
     }
     if (!safety) throw new Error('Auto is off.');
+    const failure = interlock();
+    if (failure) {
+      stop(failure);
+      throw new Error('Auto stopped · ' + failure);
+    }
     if (op === 'observe') {
+      lastObservation = Date.now();
       try {
         const result = safety.observe(command);
         const { mode } = safety.cfg;
@@ -166,7 +187,7 @@ export async function tableTransport(table, directory) {
         throw new Error('Stale or invalid click. Check the table.');
       }
       const sent = history.prepare(command);
-      if (Date.now() - current.time > 650) throw new Error('History write delayed click. Check the table.');
+      if (interlock() || Date.now() - current.time > 650) throw new Error('History write delayed click. Check the table.');
       const pointer = Promise.withResolvers();
       pendingPointer = pointer;
       const timeout = setTimeout(() => pointer.resolve(false), 1000);
@@ -190,5 +211,5 @@ export async function tableTransport(table, directory) {
       throw err;
     }
   }
-  return { dispatch, kill: () => { if (safety || arming || history.session) stop('kill'); } };
+  return { dispatch, kill: (code = 'kill') => { if (safety || arming || (code === 'kill' && history.session)) stop(code); } };
 }

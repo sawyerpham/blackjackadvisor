@@ -19,4 +19,18 @@ fflush(stdout)
 FileHandle.standardInput.readabilityHandler = { handle in
     if handle.availableData.isEmpty { exit(0) }
 }
+func suspendAutomation(_ note: Notification) {
+    print("SUSPEND")
+    fflush(stdout)
+}
+let workspace = NSWorkspace.shared.notificationCenter
+for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
+             NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+    workspace.addObserver(forName: name, object: nil, queue: .main, using: suspendAutomation)
+}
+DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: suspendAutomation)
+Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+    print("PULSE")
+    fflush(stdout)
+}
 app.run()

@@ -11,12 +11,28 @@ export function stopShortcut(kill, status) {
   const args = helper ? [] : [fromRoot('desktop','macos','auto-stop.swift')];
   status('Checking system stop shortcut…');
   const child = spawn(helper || 'swift', args, { windowsHide: true, stdio: ['pipe','pipe','inherit'] });
-  const unavailable = () => status('System shortcut unavailable. Use Stop or Esc in either window.');
+  let verified = false, pulse = 0;
+  const unavailable = () => {
+    verified = false;
+    kill('shortcut');
+    status('System stop unavailable · Auto disabled');
+  };
+  child.healthy = () => verified && Date.now() - pulse < 3000;
   child.on('error', unavailable);
   child.on('exit', unavailable);
   createInterface({ input: child.stdout }).on('line', text => {
-    if (text === 'READY') status('System stop · ' + keys);
-    if (text === 'STOP') kill();
+    if (text === 'PULSE') { pulse = Date.now(); return; }
+    if (text === 'SUSPEND') {
+      verified = false;
+      kill('suspend');
+    }
+    if (text === 'READY' || text === 'SUSPEND') status('Test system stop before Auto · press ' + keys);
+    if (text === 'STOP') {
+      kill();
+      verified = true;
+      pulse = Date.now();
+      status('System stop verified · ' + keys);
+    }
   });
   return child;
 }

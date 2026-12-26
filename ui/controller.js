@@ -1,5 +1,5 @@
 import { modes, live, guardTargets, checkReading, splitStatus, Acknowledgement, Limits } from './guards.js';
-import { casinoFolders } from './history.js';
+import { casinoFolders, endings } from './history.js';
 import { createNumberReader } from './recognize.js';
 import { readHands, start } from './desktop.js';
 import { AutoSession, display, targets, matches, distinctive } from './state.js';
@@ -306,7 +306,8 @@ function stop(reason, code) {
   $('stage').hidden = true;
   canvas.width = 0;
   renderPlay(null);
-  message(reason);
+  const explanation = [new Date().toLocaleTimeString(), endings[code], reason].filter(Boolean).join(' · ');
+  message(explanation);
   log(reason);
 }
 $('halt').onclick = () => stop('Auto stopped. Check outstanding wagers manually.', 'manual');
@@ -425,7 +426,7 @@ async function tick(token) {
       const wasArmed = armed;
       const shot = await frame();
       if (token !== run) return;
-      if (wasArmed && armed && shot.reason) return stop('Auto off · ' + shot.reason + '. Manual control.');
+      if (wasArmed && armed && shot.reason) return stop('Auto off. Check the table before reactivating.', shot.reason);
       if (Date.now() - lastTime > 4000) throw new Error('Capture gap. Count stopped.');
       lastTime = Date.now();
       if (lastTime - stableAt > 4000) throw new Error('No stable reading for four seconds.');

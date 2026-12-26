@@ -1,7 +1,9 @@
 import { modes } from './guards.js';
 import { display } from './state.js';
 
-const endings = {
+export const endings = {
+  suspend: 'Computer slept, locked or switched users', shortcut: 'System stop shortcut lost',
+  watchdog: 'Controller stopped reporting stable observations', crash: 'Table process crashed', storage:'History write failed',
   layout: 'Layout changed', takeover: 'Manual takeover', kill: 'Emergency stop', verification: 'Verification failed',
   popup: 'Popup detected', limit: 'Limit reached', timeout: 'Timed out', offline: 'Connection lost',
   round: 'Round cleared', manual: 'Stopped manually', cancel: 'Cancel requested',
