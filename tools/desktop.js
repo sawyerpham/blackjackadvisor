@@ -57,6 +57,10 @@ async function buildWindows() {
     copy(path.dirname(chrome), path.join(bridge, 'chromium'));
     copy(path.join(release, 'auto-stop.exe'), path.join(bridge, 'auto-stop.exe'));
     copy(path.join(release, binary), path.join(stage, binary));
+    const files = fs.readdirSync(bridge, { recursive: true }).filter(file => fs.statSync(path.join(bridge, file)).isFile());
+    fs.writeFileSync(path.join(release, 'bridge-files.json'), JSON.stringify(files.map(file => ({
+      file, size: fs.statSync(path.join(bridge, file)).size,
+    }))));
     testShortcut(path.join(bridge, 'auto-stop.exe'));
     run(path.join(stage, binary), ['--self-test'], stage);
     const resources = { [path.relative(cwd,bridge).replaceAll('\\','/') + '/']: 'bridge/' };
