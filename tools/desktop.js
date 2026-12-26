@@ -11,14 +11,59 @@ const cargo = path.join(os.homedir(), '.cargo', 'bin', process.platform === 'win
 const run = (command, args, dir = cwd) => execFileSync(command, args, { cwd: dir, stdio: 'inherit' });
 const mode = process.argv[2];
 const release = path.join(cwd, 'target', 'release');
+const copy = (src, to) => fs.cpSync(src, to, { recursive: true, verbatimSymlinks: true });
 run(fs.existsSync(cargo) ? cargo : 'cargo', ['build', '--locked', '--release', '--features', 'app']);
-if (mode === 'build') buildBundle();
+if (mode === 'build') {
+  if (process.platform === 'win32') await buildWindows();
+  else buildBundle();
+}
 else if (mode === 'test') {
+  if (process.platform === 'win32') testShortcut(path.join(release, 'auto-stop.exe'));
   run(path.join(release, binary), ['--self-test']);
   run(process.execPath, ['test/native-table.js'], ROOT);
   run(process.execPath, ['test/engine-public.js', '--native'], ROOT);
   run(process.execPath, ['test/engine-parity.js', '--native', '--full'], ROOT);
 } else run(path.join(release, binary), []);
+
+function stageBridge(bridge) {
+  for (const file of ['tools/table-bridge.js','tools/stop-shortcut.js','src','ui/auto-state.js','ui/auto-guards.js','node_modules/playwright','node_modules/playwright-core']) {
+    copy(fromRoot(file), path.join(bridge, file));
+  }
+  fs.writeFileSync(path.join(bridge,'package.json'), '{"type":"module"}');
+}
+
+function testShortcut(file) {
+  const result = execFileSync(file, ['--self-test'], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+  if (!/^READY\r?\nSTOP\s*$/.test(result)) throw new Error('Emergency stop test failed');
+}
+
+/** Bundle a pinned Windows runtime, the isolated browser and the shortcut helper in a per-user installer. */
+async function buildWindows() {
+  if (process.arch !== 'x64') throw new Error('Use x64 Node to build the Windows installer.');
+  const runtime = path.join(cwd, 'runtime-win');
+  run(process.execPath, [process.env.npm_execpath, 'ci', '--ignore-scripts'], runtime);
+  const chrome = chromium.executablePath();
+  if (!fs.existsSync(chrome)) run(process.execPath, [fromRoot('node_modules/playwright/cli.js'), 'install','chromium']);
+  if (path.basename(chrome) !== 'chrome.exe') throw new Error('Unexpected Chromium install layout.');
+  const stage = fs.mkdtempSync(path.join(cwd, 'target', 'installer-'));
+  const bridge = path.join(stage, 'bridge');
+  try {
+    stageBridge(bridge);
+    copy(path.join(runtime, 'node_modules/node-win-x64/bin/node.exe'), path.join(bridge, 'node.exe'));
+    const version = execFileSync(path.join(bridge, 'node.exe'), ['-v'], { encoding: 'utf8' }).trim();
+    const license = await fetch('https://raw.githubusercontent.com/nodejs/node/' + version + '/LICENSE');
+    if (!license.ok) throw new Error('Cannot include Node license for ' + version);
+    fs.writeFileSync(path.join(bridge, 'NODE-LICENSE'), await license.text());
+    copy(path.dirname(chrome), path.join(bridge, 'chromium'));
+    copy(path.join(release, 'auto-stop.exe'), path.join(bridge, 'auto-stop.exe'));
+    copy(path.join(release, binary), path.join(stage, binary));
+    testShortcut(path.join(bridge, 'auto-stop.exe'));
+    run(path.join(stage, binary), ['--self-test'], stage);
+    const resources = { [path.relative(cwd,bridge).replaceAll('\\','/') + '/']: 'bridge/' };
+    run(process.execPath, [fromRoot('node_modules/@tauri-apps/cli/tauri.js'), 'bundle', '--ci',
+      '--bundles', 'nsis', '--features', 'app', '--config', JSON.stringify({ bundle: { resources } })]);
+  } finally { fs.rmSync(stage, { recursive: true, force: true, maxRetries: 10 }); }
+}
 
 /** Package and verify the local Apple Silicon application without copying account data or the user's configuration. */
 function buildBundle() {
@@ -35,15 +80,11 @@ function buildBundle() {
   const resources = path.join(contents, 'Resources');
   const bridge = path.join(resources, 'bridge');
   const exe = path.join(contents, 'MacOS', binary);
-  const copy = (src, to) => fs.cpSync(src, to, { recursive: true, verbatimSymlinks: true });
   try {
     copy(path.join(release, binary), exe);
     copy(path.join(runtime, 'bin/node'), path.join(bridge, 'node'));
     copy(path.join(runtime, 'LICENSE'), path.join(bridge,'NODE-LICENSE'));
-    for (const file of ['tools/table-bridge.js','src','ui/auto-state.js','ui/auto-guards.js','node_modules/playwright','node_modules/playwright-core']) {
-      copy(fromRoot(file), path.join(bridge, file));
-    }
-    fs.writeFileSync(path.join(bridge,'package.json'), '{"type":"module"}');
+    stageBridge(bridge);
     run('swiftc', [fromRoot('tools/auto-stop.swift'), '-o', path.join(bridge, 'auto-stop')]);
     const chrome = path.resolve(chromium.executablePath(), '../../..');
     if (!chrome.endsWith('/Google Chrome for Testing.app')) throw new Error('Unexpected Chromium install layout.');
