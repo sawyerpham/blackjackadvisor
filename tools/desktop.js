@@ -11,9 +11,12 @@ const cargo = path.join(os.homedir(), '.cargo', 'bin', process.platform === 'win
 const run = (command, args, dir = cwd) => execFileSync(command, args, { cwd: dir, stdio: 'inherit' });
 const mode = process.argv[2];
 const release = path.join(cwd, 'target', 'release');
+const updates = path.join(release, 'updates');
+const { version: appVersion } = JSON.parse(fs.readFileSync(path.join(cwd,'tauri.conf.json')));
 const copy = (src, to) => fs.cpSync(src, to, { recursive: true, verbatimSymlinks: true });
 run(fs.existsSync(cargo) ? cargo : 'cargo', ['build', '--locked', '--release', '--features', 'app']);
 if (mode === 'build') {
+  fs.mkdirSync(updates, { recursive: true });
   if (process.platform === 'win32') await buildWindows();
   else buildBundle();
 }
@@ -30,6 +33,26 @@ function stageBridge(bridge) {
     copy(fromRoot(file), path.join(bridge, file));
   }
   fs.writeFileSync(path.join(bridge,'package.json'), '{"type":"module"}');
+}
+
+function stageRuntime(bridge, node, chrome) {
+  const dir = path.join(bridge, 'runtime');
+  const version = execFileSync(node, ['-v'], { encoding: 'utf8' }).trim();
+  const { version: playwright } = JSON.parse(fs.readFileSync(fromRoot('node_modules/playwright/package.json')));
+  const marker = path.join(cwd, 'runtime-id.txt');
+  if (fs.readFileSync(marker,'utf8').trim() !== 'node' + version.slice(1) + '-playwright' + playwright) {
+    throw new Error('Update desktop/runtime-id.txt to match the packaged dependencies.');
+  }
+  copy(node, path.join(dir, path.basename(node)));
+  copy(chrome, path.join(dir, process.platform === 'win32' ? 'chromium' : path.basename(chrome)));
+  copy(marker, path.join(dir, 'runtime-id.txt'));
+  return dir;
+}
+
+function checkPackage(exe, stage) {
+  execFileSync(exe, ['--self-test'], {
+    cwd: stage, stdio: 'inherit', env: { ...process.env, BJ_TEST_RUNTIME: path.join(stage, 'test-data') },
+  });
 }
 
 function testShortcut(file) {
@@ -49,12 +72,11 @@ async function buildWindows() {
   const bridge = path.join(stage, 'bridge');
   try {
     stageBridge(bridge);
-    copy(path.join(runtime, 'node_modules/node-win-x64/bin/node.exe'), path.join(bridge, 'node.exe'));
-    const version = execFileSync(path.join(bridge, 'node.exe'), ['-v'], { encoding: 'utf8' }).trim();
+    const dir = stageRuntime(bridge, path.join(runtime, 'node_modules/node-win-x64/bin/node.exe'), path.dirname(chrome));
+    const version = execFileSync(path.join(dir, 'node.exe'), ['-v'], { encoding: 'utf8' }).trim();
     const license = await fetch('https://raw.githubusercontent.com/nodejs/node/' + version + '/LICENSE');
     if (!license.ok) throw new Error('Cannot include Node license for ' + version);
-    fs.writeFileSync(path.join(bridge, 'NODE-LICENSE'), await license.text());
-    copy(path.dirname(chrome), path.join(bridge, 'chromium'));
+    fs.writeFileSync(path.join(dir, 'NODE-LICENSE'), await license.text());
     copy(path.join(release, 'auto-stop.exe'), path.join(bridge, 'auto-stop.exe'));
     copy(path.join(release, binary), path.join(stage, binary));
     const files = fs.readdirSync(bridge, { recursive: true }).filter(file => fs.statSync(path.join(bridge, file)).isFile());
@@ -62,10 +84,21 @@ async function buildWindows() {
       file, size: fs.statSync(path.join(bridge, file)).size,
     }))));
     testShortcut(path.join(bridge, 'auto-stop.exe'));
-    run(path.join(stage, binary), ['--self-test'], stage);
+    checkPackage(path.join(stage, binary), stage);
     const resources = { [path.relative(cwd,bridge).replaceAll('\\','/') + '/']: 'bridge/' };
-    run(process.execPath, [fromRoot('node_modules/@tauri-apps/cli/tauri.js'), 'bundle', '--ci',
-      '--bundles', 'nsis', '--features', 'app', '--config', JSON.stringify({ bundle: { resources } })]);
+    function installer(name) {
+      run(process.execPath, [fromRoot('node_modules/@tauri-apps/cli/tauri.js'), 'bundle', '--ci',
+        '--bundles', 'nsis', '--features', 'app', '--config', JSON.stringify({ bundle: { resources } })]);
+      const nsis = path.join(release, 'bundle/nsis');
+      const files = fs.readdirSync(nsis).filter(file => file.endsWith('_' + appVersion + '_x64-setup.exe'));
+      if (files.length !== 1) throw new Error('Expected one installer for ' + appVersion);
+      copy(path.join(nsis, files[0]), path.join(updates, name));
+    }
+    fs.renameSync(dir, path.join(stage, 'runtime'));
+    checkPackage(path.join(stage, binary), stage);
+    installer('Update-Windows-x64.exe');
+    fs.renameSync(path.join(stage, 'runtime'), dir);
+    installer('Blackjack-Advisor-Windows-x64-setup.exe');
   } finally { fs.rmSync(stage, { recursive: true, force: true, maxRetries: 10 }); }
 }
 
@@ -86,13 +119,12 @@ function buildBundle() {
   const exe = path.join(contents, 'MacOS', binary);
   try {
     copy(path.join(release, binary), exe);
-    copy(path.join(runtime, 'bin/node'), path.join(bridge, 'node'));
-    copy(path.join(runtime, 'LICENSE'), path.join(bridge,'NODE-LICENSE'));
     stageBridge(bridge);
     run('swiftc', [fromRoot('tools/auto-stop.swift'), '-o', path.join(bridge, 'auto-stop')]);
     const chrome = path.resolve(chromium.executablePath(), '../../..');
     if (!chrome.endsWith('/Google Chrome for Testing.app')) throw new Error('Unexpected Chromium install layout.');
-    copy(chrome, path.join(bridge, path.basename(chrome)));
+    const dir = stageRuntime(bridge, path.join(runtime, 'bin/node'), chrome);
+    copy(path.join(runtime, 'LICENSE'), path.join(dir, 'NODE-LICENSE'));
     const icons = path.join(stage,'Advisor.iconset');
     fs.mkdirSync(icons);
     for (const size of [16,32,128,256,512]) {
@@ -108,14 +140,25 @@ function buildBundle() {
 <key>CFBundleIdentifier</key><string>local.blackjackadvisor.desktop</string>
 <key>CFBundleName</key><string>Blackjack Advisor</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>${appVersion}</string>
+<key>CFBundleVersion</key><string>${appVersion}</string>
 <key>CFBundleIconFile</key><string>Advisor</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>`);
+    function archive(file) {
+      run('codesign', ['--force','--sign','-',app]);
+      run('codesign', ['--verify','--strict',app]);
+      checkPackage(exe, stage);
+      execFileSync('/usr/bin/tar', ['-czf', path.join(updates, file), '-C', stage, name], {
+        env: { ...process.env, COPYFILE_DISABLE: '1' },
+      });
+    }
+    archive('Blackjack-Advisor-arm64.app.tar.gz');
+    fs.renameSync(dir, path.join(stage, 'runtime'));
+    archive('Update-macOS-arm64.app.tar.gz');
+    fs.renameSync(path.join(stage, 'runtime'), dir);
     run('codesign', ['--force','--sign','-',app]);
     run('codesign', ['--verify','--strict',app]);
-    run(exe, ['--self-test']);
     const dest = path.join(output,name);
     if (fs.existsSync(dest)) fs.renameSync(dest,path.join(stage,'previous.app'));
     try { fs.renameSync(app,dest); }

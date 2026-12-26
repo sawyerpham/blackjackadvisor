@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod runtime;
 use blackjack_advisor::{recognition::Reader, solver::Solver, table};
 use serde_json::{json, Value};
 use std::{
@@ -19,11 +20,13 @@ struct Bridge {
 
 impl Bridge {
     /// Start a private Chromium helper, selecting the packaged runtime or the checkout.
-    fn launch(app: &tauri::App, test: bool) -> Result<Self, Box<dyn std::error::Error>> {
-        let resources = app.path().resource_dir()?.join("bridge");
-        let packaged = resources.join("tools/table-bridge.js").is_file();
-        let root = if packaged {
-            resources
+    fn launch(
+        app: &tauri::App,
+        test: bool,
+        runtime: Option<&runtime::Runtime>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let root = if runtime.is_some() {
+            app.path().resource_dir()?.join("bridge")
         } else {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
         };
@@ -32,8 +35,9 @@ impl Bridge {
         } else {
             app.path().app_data_dir()?
         };
-        let mut cmd = if packaged {
-            let mut cmd = Command::new(root.join(if cfg!(windows) { "node.exe" } else { "node" }));
+        let mut cmd = if let Some(runtime) = runtime {
+            let dir = runtime.directory()?;
+            let mut cmd = Command::new(dir.join(runtime::NODE));
             cmd.env(
                 "BJ_STOP",
                 root.join(if cfg!(windows) {
@@ -42,14 +46,7 @@ impl Bridge {
                     "auto-stop"
                 }),
             );
-            cmd.env(
-                "BJ_CHROMIUM",
-                root.join(if cfg!(windows) {
-                    "chromium/chrome.exe"
-                } else {
-                    "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
-                }),
-            );
+            cmd.env("BJ_CHROMIUM", dir.join(runtime::CHROME));
             cmd
         } else {
             Command::new("node")
@@ -212,7 +209,24 @@ fn main() {
     let test = std::env::args().any(|s| s == "--self-test");
     tauri::Builder::default()
         .setup(move |app| {
-            let bridge = Bridge::launch(app, test)?;
+            let resources = app.path().resource_dir()?.join("bridge");
+            let local = if test {
+                std::env::var_os("BJ_TEST_RUNTIME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(std::env::temp_dir)
+            } else {
+                app.path().app_local_data_dir()?
+            };
+            let runtime = resources
+                .join("tools/table-bridge.js")
+                .is_file()
+                .then(|| runtime::Runtime::new(&resources, &local));
+            if test && std::env::var_os("BJ_TEST_RUNTIME").is_some() {
+                if let Some(runtime) = &runtime {
+                    runtime.preserve()?;
+                }
+            }
+            let bridge = Bridge::launch(app, test, runtime.as_ref())?;
             app.manage(Desktop {
                 bridge: Mutex::new(bridge),
                 reader: Mutex::default(),
