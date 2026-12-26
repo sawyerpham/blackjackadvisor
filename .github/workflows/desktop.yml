@@ -1,0 +1,73 @@
+name: Desktop builds
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.artifact }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            artifact: Blackjack-Advisor-Windows-x64
+          - runner: macos-15
+            artifact: Blackjack-Advisor-macOS-arm64
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26.12.1
+          cache: npm
+      - name: Select Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Set default toolchain
+        run: rustup default stable
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target/release/deps
+            desktop/target/release/.fingerprint
+            desktop/target/release/build
+          key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock') }}
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install chromium
+      - name: Check the engine and screen reader
+        run: npm test
+      - run: npm run test:screen
+      - name: Test simulated wagers, history, input isolation and displays
+        run: npm run test:auto
+      - name: Test native UI, Rust decisions and solver parity
+        run: npm run test:desktop
+      - name: Package and test the bundled application
+        run: npm run build:desktop
+      - name: Verify Windows installation and removal
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/test-installer.ps1
+      - name: Archive signed Mac app
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p artifacts
+          ditto -c -k --keepParent "desktop/target/release/bundle/macos/Blackjack Advisor.app" artifacts/Blackjack-Advisor-arm64.zip
+      - name: Save build
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ${{ matrix.artifact }}
+          path: artifacts/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
