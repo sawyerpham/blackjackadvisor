@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
+import { stopShortcut } from './stop-shortcut.js';
 import { fromRoot } from '../src/util/paths.js';
-import { createInterface } from 'node:readline';
 import http from 'node:http';
 import { once } from 'node:events';
 import { chromium } from 'playwright';
@@ -25,16 +24,7 @@ try {
   if (!placed) console.log('Arrange the table and controller windows before capturing the table.');
   await table.setContent('<title>Table window</title><h1>Table window</h1><p>Open your table in this tab using the address bar. Then capture it in the advisor window.</p>');
   const kill = await connectTable(controller, table, url, autoDirectory(fromRoot('data')));
-  if (process.platform === 'darwin') {
-    shortcut = spawn('swift', [fromRoot('tools', 'auto-stop.swift')], { stdio: ['pipe', 'pipe', 'inherit'] });
-    const unavailable = () => console.warn('System shortcut unavailable. Use Esc in either Auto window.');
-    shortcut.on('error', unavailable);
-    shortcut.on('exit', code => { if (code) unavailable(); });
-    createInterface({ input: shortcut.stdout }).on('line', line => {
-      if (line === 'STOP') kill();
-      if (line === 'READY') console.log('Auto emergency stop ready · Control + Option + Command + X');
-    });
-  }
+  shortcut = stopShortcut(kill, text => console.log(text));
   await controller.goto(url);
   console.log('Auto is OFF. Use the separate table window for the game. Close the controller to exit.');
   await Promise.race([once(controller, 'close'), once(browser, 'disconnected')]);
