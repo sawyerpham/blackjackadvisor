@@ -8,7 +8,7 @@ permissions:
 
 concurrency:
   group: desktop-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build:
@@ -54,6 +54,9 @@ jobs:
         run: npm run test:desktop
       - name: Package and test the bundled application
         run: npm run build:desktop
+      - name: Test signed updates with a disposable key
+        working-directory: desktop
+        run: cargo test --locked --release --features update-test --bin blackjack-advisor
       - name: Verify Windows installation and removal
         if: runner.os == 'Windows'
         shell: pwsh
@@ -63,6 +66,7 @@ jobs:
         run: |
           mkdir -p artifacts
           ditto -c -k --keepParent "desktop/target/release/bundle/macos/Blackjack Advisor.app" artifacts/Blackjack-Advisor-arm64.zip
+          cp desktop/target/release/updates/*.app.tar.gz artifacts/
       - name: Save build
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
@@ -71,3 +75,38 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  release:
+    name: Sign and publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26.12.1
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Sign packages and write the update manifest
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: node tools/release.js artifacts "$GITHUB_REF_NAME"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: |
+            **Mac (Apple Silicon):** download `Blackjack-Advisor-arm64.zip`, unzip it and move the app to Applications before opening it. If macOS blocks the first launch, choose Open Anyway in System Settings > Privacy & Security.
+
+            **Windows (x64):** run `Blackjack-Advisor-Windows-x64-setup.exe`. SmartScreen may ask for confirmation because the installer has no Windows publisher certificate.
+
+            Later versions download in the background and install when you quit. The other files are for the updater.
+        run: gh release create "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "Blackjack Advisor ${GITHUB_REF_NAME#v}" --notes "$NOTES"
