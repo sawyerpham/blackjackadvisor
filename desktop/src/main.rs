@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod download;
+mod rollback;
 mod runtime;
 mod updates;
 use blackjack_advisor::{recognition::Reader, solver::Solver, table};

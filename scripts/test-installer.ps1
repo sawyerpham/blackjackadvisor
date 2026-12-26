@@ -30,7 +30,12 @@ try {
     Write-Host "Verified $($manifest.Count) installed resources"
     Invoke-CheckedProgram (Join-Path $destination 'bridge/auto-stop.exe') '--self-test'
     Invoke-CheckedProgram (Join-Path $destination 'blackjack-advisor.exe') '--self-test'
-    Invoke-CheckedProgram $compact.FullName "/S /UPDATE /D=$destination"
+    $staging = Join-Path $env:RUNNER_TEMP ("bj-update-" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $staging | Out-Null
+    $helper = Join-Path $staging 'installer.mjs'
+    Copy-Item 'scripts/windows-update.mjs' $helper
+    node -e 'const fs = require("node:fs"); const [file, helper, dest, data] = process.argv.slice(1); require("node:child_process").execFileSync(process.execPath, [helper, dest, data, "99999999", String(fs.statSync(file).size)], {stdio:[fs.openSync(file,"r"), "inherit","inherit"]});' $compact.FullName $helper $destination $env:BJ_TEST_RUNTIME
+    if ($LASTEXITCODE -ne 0) { throw 'Update helper failed.' }
     Invoke-CheckedProgram (Join-Path $destination 'blackjack-advisor.exe') '--self-test'
 } finally {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $env:BJ_TEST_RUNTIME

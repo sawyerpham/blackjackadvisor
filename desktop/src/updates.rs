@@ -12,6 +12,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 struct Package {
+    destination: PathBuf,
     update: Update,
     file: File,
     compact: bool,
@@ -63,6 +64,25 @@ fn release_url(url: &str, version: &str, compact: bool) -> bool {
 impl Updates {
     pub fn new(local: &Path, runtime: Option<Runtime>) -> Self {
         let session = runtime.as_ref().and_then(|_| session_lock(local).ok());
+        if session.is_some() {
+            if let Ok(entries) = fs::read_dir(local.join("updates")) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    if name.starts_with(".tmp") && path.join("finished").exists() {
+                        if path.join("failed").is_file() {
+                            let _ = fs::write(local.join("updates/failed"), []);
+                        }
+                        let _ = fs::remove_dir_all(path);
+                    } else if name.ends_with(".partial")
+                        && name.starts_with(&format!("{}-", env!("CARGO_PKG_VERSION")))
+                    {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
+        }
         Self {
             runtime,
             session,
@@ -72,7 +92,16 @@ impl Updates {
     }
 
     pub fn start(app: &AppHandle) {
-        if !app.state::<Self>().cache.join("manual").exists() {
+        let state = app.state::<Self>();
+        if state.cache.join("failed").is_file() {
+            state.report(
+                "Previous update failed. Review the installation before checking again.".into(),
+                false,
+                None,
+            );
+            return;
+        }
+        if !state.cache.join("manual").exists() {
             Self::check(app);
         }
     }
@@ -165,7 +194,14 @@ impl Updates {
             None,
         );
         let file = crate::download::package(&self.cache, &update, compact).await?;
+        let exe = std::env::current_exe()?;
+        let destination = exe
+            .ancestors()
+            .nth(if cfg!(windows) { 1 } else { 3 })
+            .ok_or("Missing installation directory")?
+            .to_owned();
         Ok(Some(Package {
+            destination,
             update,
             file,
             compact,
@@ -186,7 +222,13 @@ impl Updates {
         let mut bytes = Vec::new();
         package.file.rewind()?;
         package.file.read_to_end(&mut bytes)?;
-        package.update.install(bytes)?;
+        let local = self.cache.parent().ok_or("No application folder")?;
+        if let Err(error) =
+            crate::rollback::install(package.update, bytes, &package.destination, local)
+        {
+            let _ = fs::write(self.cache.join("failed"), []);
+            return Err(error);
+        }
         Ok(())
     }
 }
@@ -196,6 +238,7 @@ pub fn check_updates(app: AppHandle) -> std::result::Result<(), String> {
     if app.state::<Updates>().session.is_none() {
         return Err("Update checks require a packaged app.".into());
     }
+    let _ = fs::remove_file(app.state::<Updates>().cache.join("failed"));
     Updates::check(&app);
     Ok(())
 }
@@ -364,6 +407,7 @@ fn signed_package_lifecycle() -> Result<()> {
             String::new(),
             false,
             Some(Package {
+                destination: bundle.clone(),
                 update: update.clone(),
                 file: File::open(&payload)?,
                 compact: false,
