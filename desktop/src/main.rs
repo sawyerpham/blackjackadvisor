@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod runtime;
+mod updates;
 use blackjack_advisor::{recognition::Reader, solver::Solver, table};
 use serde_json::{json, Value};
 use std::{
@@ -12,6 +13,7 @@ use tauri::{
     ipc::{InvokeBody, Request},
     Manager, State, WebviewWindow, WebviewWindowBuilder,
 };
+use updates::Updates;
 
 struct Bridge {
     process: Child,
@@ -65,6 +67,18 @@ impl Bridge {
         let mut process = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
         let output = BufReader::new(process.stdout.take().ok_or("Missing table output")?);
         Ok(Self { process, output })
+    }
+
+    fn stopped(&mut self) -> bool {
+        self.process.stdin.take();
+        for _ in 0..100 {
+            match self.process.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Err(_) => return false,
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            }
+        }
+        false
     }
 
     fn request(&mut self, cmd: Value) -> Result<Value, String> {
@@ -208,6 +222,7 @@ fn checked(app: tauri::AppHandle, error: String) {
 fn main() {
     let test = std::env::args().any(|s| s == "--self-test");
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let resources = app.path().resource_dir()?.join("bridge");
             let local = if test {
@@ -227,6 +242,7 @@ fn main() {
                 }
             }
             let bridge = Bridge::launch(app, test, runtime.as_ref())?;
+            app.manage(Updates::new(&local, if test { None } else { runtime }));
             app.manage(Desktop {
                 bridge: Mutex::new(bridge),
                 reader: Mutex::default(),
@@ -242,6 +258,7 @@ fn main() {
                 })
                 .visible(!test)
                 .build()?;
+            Updates::start(app.handle());
             if test {
                 std::thread::spawn(|| {
                     std::thread::sleep(std::time::Duration::from_secs(30));
@@ -252,7 +269,12 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            control, initialize, train, recognize, checked
+            control,
+            initialize,
+            train,
+            recognize,
+            checked,
+            updates::update_status
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
@@ -261,6 +283,19 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("Unable to launch Blackjack Advisor");
+        .build(tauri::generate_context!())
+        .expect("Unable to launch Blackjack Advisor")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                let stopped = || {
+                    app.state::<Desktop>()
+                        .bridge
+                        .try_lock()
+                        .is_ok_and(|mut bridge| bridge.stopped())
+                };
+                if let Err(error) = app.state::<Updates>().finish(stopped) {
+                    eprintln!("Could not install the update: {error}");
+                }
+            }
+        });
 }

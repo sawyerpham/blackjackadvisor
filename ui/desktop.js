@@ -61,11 +61,20 @@ async function selfTest() {
   if (await dispatch(plan) !== null) throw new Error('Queued decision allowed');
 }
 
+async function showUpdate() {
+  const [message, busy] = await invoke('update_status').catch(() => ['', false]);
+  const status = document.getElementById('updateStatus');
+  status.textContent = message;
+  status.hidden = !message;
+  if (busy) setTimeout(showUpdate, 2000);
+}
+
 export async function start() {
   try {
     const test = await invoke('initialize');
     await invoke('train', rankTemplates());
     window.tableControl = dispatch;
+    if (!test) void showUpdate();
     if (test) {
       await selfTest();
       await invoke('checked', { error: '' });
