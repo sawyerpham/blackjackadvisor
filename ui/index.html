@@ -221,17 +221,17 @@
     </form>
   </details>
   <section class="panel" id="calibrate" hidden>
-    <h2>2 · Capture the table</h2>
-    <p class="minor">Capture a still, select a target and drag around it. Reuse the still for other targets, or capture again when the next control appears. Include the button label and a stable border. The chip selection outline must be inside its box. For each seat and dealer, select the rank strip with space for hits and the dealer reveal.</p>
-    <div class="row"><button id="capture">Take screenshot</button><select id="target" aria-label="Screenshot target"></select><span id="progress"></span></div>
+    <h2>2 · Highlight the table</h2>
+    <p class="minor">Freeze the table view, choose what to highlight and drag a box around it. Highlight as many items as you can see, then freeze a new view when the next control appears. Include the button label and a stable border. The chip selection outline must be inside its box. For each seat and dealer, select the rank strip with space for hits and the dealer reveal.</p>
+    <div class="row"><button id="capture">Freeze table view</button><select id="target" aria-label="Item to highlight"></select><span id="progress"></span></div>
     <p id="hint" class="minor"></p>
     <div id="stage" hidden><canvas id="frame"></canvas><span id="selection" hidden></span></div>
     <div class="row"><button id="saveLayout" disabled>Save region positions</button>
       <button id="reuse" disabled>Use outlined region</button><button id="validate" disabled>Check current frame</button></div>
     <p id="validation" class="minor" role="status"></p>
     <div id="samples"></div>
-    <p class="minor">Use one stable wager readout for the empty total and every allowed amount. Capture it when those values are already visible. Use practice play for setup. No images are saved to disk.</p>
-    <button id="clear">Forget screenshots</button>
+    <p class="minor">Use one stable wager readout for the empty total and every allowed amount. Highlight it when those values are already visible. Use practice play for setup. No images are saved to disk.</p>
+    <button id="clear">Clear highlights</button>
   </section>
   <section id="analytics" class="panel" hidden>
     <div class="row"><h2>Analytics</h2><button id="refresh">Refresh</button></div>
@@ -262,6 +262,11 @@
       <button id="checkUpdate">Check for updates</button></div>
     <p id="version"></p>
     <p id="newNotes"></p>
+    <details><summary>What’s new in 2.0.1</summary>
+      <ul>
+        <li>Clearer table setup, with Freeze table view in place of Take screenshot</li>
+      </ul>
+    </details>
     <details><summary>What’s new in 2.0.0</summary>
       <ul>
         <li>Saved region outlines, manual corrections and an offline practice table</li>

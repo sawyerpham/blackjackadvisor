@@ -127,7 +127,7 @@ form.onsubmit = e => {
   $('options').open = false;
   $('calibrate').hidden = false;
   progress();
-  message('Take a screenshot of the table, then draw each requested region.');
+  message('Freeze the table view, then highlight each requested item.');
 };
 
 function progress() {
@@ -135,7 +135,7 @@ function progress() {
   $('watch').disabled = !!next;
   $('saveLayout').disabled = $('validate').disabled = !!next;
   setText('progress', Object.keys(boxes).length + ' / ' + Object.keys(labels).length);
-  setText('health', next ? 'Missing · ' + labels[next] : 'All regions captured · waiting for a stable reading.');
+  setText('health', next ? 'Missing · ' + labels[next] : 'Everything highlighted · waiting for a stable reading.');
   if (next) $('target').value = next;
   $('target').onchange();
   if (!next) message('Ready. Watch only from the first betting window of a newly shuffled shoe.');
@@ -146,8 +146,8 @@ $('target').onchange = () => {
   $('reuse').disabled = !suggested;
   $('selection').hidden = !suggested;
   if (suggested) outline(suggested);
-  setText('hint', k.startsWith('sum') ? (boxes.sum0 ? 'Capture the new amount, then click the still to reuse the empty total region.' : 'Frame the empty wager total with room for every amount.')
-    : k === 'selected' ? 'Capture the selected chip, then click the still to reuse the chip region.'
+  setText('hint', k.startsWith('sum') ? (boxes.sum0 ? 'Freeze the view with the new amount showing, then click it to reuse the empty total region.' : 'Frame the empty wager total with room for every amount.')
+    : k === 'selected' ? 'Freeze the view with the chip selected, then click it to reuse the chip region.'
     : k === 'open' ? 'Use a stable label visible only during betting. Exclude countdown digits.'
     : k === 'spot' ? 'Choose a fixed part of the clickable spot that stays visible as chips stack.'
     : k in regions.numbers ? 'Frame digits only with padding, no currency symbol or label. Use a fixed decimal format.'
@@ -155,7 +155,7 @@ $('target').onchange = () => {
     : k in regions.hands ? 'Keep totals, suit symbols and neighboring seats outside the rank strip.'
     : 'Draw a tight box around the enabled control or indicator. Include distinctive text or artwork.');
 };
-$('clear').onclick = () => { resetSamples(); progress(); message('Screenshots forgotten.'); };
+$('clear').onclick = () => { resetSamples(); progress(); message('Highlights cleared.'); };
 
 const timings = {};
 function measure(metric, ms) {
@@ -208,8 +208,8 @@ $('capture').onclick = async () => {
     $('stage').hidden = false;
     savedLayout = await call('regions',{host:activeHost,name:cfg.name});
     $('target').onchange();
-    if (savedLayout) setText('validation','Saved layout found. Verify each outline on this still or redraw it.');
-    message('Still captured. Select a target and drag around it.');
+    if (savedLayout) setText('validation','Saved layout found. Verify each outline on this frozen view or redraw it.');
+    message('View frozen. Choose an item and drag a box around it.');
   } catch (err) { message(err.message); }
   finally {
     $('capture').disabled = false;
@@ -269,8 +269,8 @@ function mark(candidate) {
   canvas.onpointercancel();
   if (b.x+b.w > canvas.width || b.y+b.h > canvas.height) return message('Region lies outside this table. Redraw it.');
   if (b.w < 10 || b.h < 10) return message('Draw a larger region.');
-  if (k.startsWith('sum') && k !== 'sum0' && !boxes.sum0) return message('Capture the empty wager total first.');
-  if (k === 'selected' && !boxes.chip) return message('Capture the unselected chip first.');
+  if (k.startsWith('sum') && k !== 'sum0' && !boxes.sum0) return message('Highlight the empty wager total first.');
+  if (k === 'selected' && !boxes.chip) return message('Highlight the unselected chip first.');
   if (['hit','stand','double','split','surrender','chip','spot','confirm','cancel'].includes(k)) {
     for (const [id, a] of Object.entries(boxes)) {
       if (id === k || !['hit','stand','double','split','surrender','chip','spot','confirm','cancel'].includes(id)) continue;
@@ -288,7 +288,7 @@ function mark(candidate) {
     const pixels = crop(b).data;
     if (!distinctive(pixels)) return message('Include a label or icon so the control can be distinguished.');
     for (const [id, data] of Object.entries(samples)) {
-      if (id !== k && !(k in regions.markers) && !(id in regions.markers) && matches(data, pixels)) return message('Duplicate of ' + labels[id] + '. Check the capture.');
+      if (id !== k && !(k in regions.markers) && !(id in regions.markers) && matches(data, pixels)) return message('Duplicate of ' + labels[id] + '. Check the highlighted area.');
     }
     if (k === 'sum0' || k === 'chip') {
       for (const id of Object.keys(samples)) {
@@ -313,7 +313,7 @@ function mark(candidate) {
   tile.append(preview);
   if ($(tile.id)) $(tile.id).replaceWith(tile);
   else $('samples').append(tile);
-  message(labels[k] + ' captured.');
+  message(labels[k] + ' highlighted.');
   progress();
 };
 
@@ -800,6 +800,6 @@ await casinoFolders(call, (library, previous) => {
     form.elements.others.value = '1';
     form.elements.mode.value = 'manual';
     modeHelp();
-    message('Practice · Use setup, take a screenshot and confirm each outlined region. Watch the fresh shoe before dealing.');
+    message('Practice · Use setup, freeze the table view and confirm each outlined region. Watch the fresh shoe before dealing.');
   } else if (activeHost) message('Active casino · ' + activeHost + '. Check the setup before capturing controls.');
 });
