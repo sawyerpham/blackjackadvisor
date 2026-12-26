@@ -21,13 +21,14 @@ function listenForTakeover() {
 export async function connectTable(controller, table, dashboardURL, directory = fromRoot('data')) {
   const history = new AutoHistory(directory);
   const site = () => table.isClosed() ? '' : casinoHost(table.url());
-  let generation = 0, serial = 0, last, safety, release, selfClick, reason, allowInput = false;
+  let generation = 0, serial = 0, last, safety, release, pendingPointer, reason, allowInput = false;
   let storageError = false, arming = false, armToken = 0;
   function stop(code, changed = false) {
     armToken++;
     if (changed) generation++;
     if (history.session || safety || arming) reason = code;
-    safety = selfClick = last = null;
+    pendingPointer?.resolve(false);
+    safety = pendingPointer = last = null;
     allowInput = false;
     release?.();
     release = null;
@@ -39,7 +40,11 @@ export async function connectTable(controller, table, dashboardURL, directory = 
   }
   await table.exposeBinding('stopAutomation', (_, type) => {
     if (!safety && !arming) return;
-    if (type === 'pointer' && selfClick) { selfClick = false; return; }
+    if (type === 'pointer' && pendingPointer) {
+      pendingPointer.resolve(true);
+      pendingPointer = null;
+      return;
+    }
     if (type === 'offline' || type === 'kill' || !allowInput) {
       stop(type === 'offline' ? 'offline' : type === 'kill' ? 'kill' : 'takeover');
     }
@@ -163,11 +168,19 @@ export async function connectTable(controller, table, dashboardURL, directory = 
       }
       const sent = history.prepare(command);
       if (Date.now() - current.time > 650) throw new Error('History write delayed click. Check the table.');
-      selfClick = true;
-      await table.mouse.click(x, y);
-      selfClick = false;
+      const pointer = Promise.withResolvers();
+      pendingPointer = pointer;
+      const timeout = setTimeout(() => pointer.resolve(false), 1000);
+      try {
+        await table.mouse.click(x, y);
+        if (guard !== safety) return;
+        sent();
+        if (!await pointer.promise) throw new Error('No pointer acknowledgement. Check the table manually.');
+      } finally {
+        clearTimeout(timeout);
+        if (pendingPointer === pointer) pendingPointer = null;
+      }
       if (guard !== safety) return;
-      sent();
       history.note('Clicked ' + command.step.key + (command.step.timing ? ' · ' + command.step.timing : ''), { round: command.round, click: true });
       await table.mouse.move(1, 1);
     } catch (err) {
@@ -176,7 +189,7 @@ export async function connectTable(controller, table, dashboardURL, directory = 
         finally { stop('interrupted'); }
       }
       throw err;
-    } finally { selfClick = false; }
+    }
   });
   return () => { if (safety || arming) stop('kill'); };
 }

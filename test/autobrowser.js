@@ -124,7 +124,15 @@ try {
   await table.mouse.click(730, 425);
   await controller.waitForFunction(() => document.querySelector('#phase').textContent === 'OFF');
   assert.deepEqual(await table.evaluate(() => window.clicks), [[730,425]]);
-  await table.evaluate(() => { window.clicks = []; });
+  await table.evaluate(() => {
+    window.clicks = [];
+    const original = window.stopAutomation;
+    window.stopAutomation = async (...args) => {
+      window.stopAutomation = original;
+      await new Promise(resolve => setTimeout(resolve, 120));
+      return original(...args);
+    };
+  });
   await arm();
   const draws = async (hands, mode, amount) => table.evaluate(args => window.draw(...args), [hands, mode, amount]);
   const dealt = n => controller.waitForFunction(n => document.querySelector('#stats').textContent.startsWith(n + '/'), n);
