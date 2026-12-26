@@ -1,3 +1,4 @@
+import { crash } from './archive.js';
 import { chromium } from 'playwright';
 import { createInterface } from 'node:readline';
 import { stopShortcut } from './stop-shortcut.js';
@@ -5,6 +6,8 @@ import { fromRoot } from './paths.js';
 import { autoLayout, physicalController, placeWindow, selectDisplay } from './workspace.js';
 import { tableTransport } from './transport.js';
 
+const directory = process.argv[2] || fromRoot('data');
+process.on('uncaughtExceptionMonitor', () => crash(directory,'bridge'));
 const monitor = process.env.WINDOW_MONITOR || 'secondary';
 const practice = process.argv.includes('--self-test');
 const browser = await chromium.launch({
@@ -36,7 +39,7 @@ try {
   } else {
     await table.setContent('<title>Blackjack · Table</title><body style="background:#101820;color:#edf4f5;font:18px system-ui;padding:8vw"><h1>Table window</h1><p>Open the game using this address bar. Keep the table visible.</p><p>Set up the hand regions and controls in Blackjack Advisor. Auto starts off.</p>');
   }
-  transport = await tableTransport(table, process.argv[2] || fromRoot('data'), () => shortcut?.healthy() === true);
+  transport = await tableTransport(table, directory, () => shortcut?.healthy() === true);
   if (!practice) shortcut = stopShortcut(transport.kill, text => { shortcutStatus = text; });
   const input = createInterface({ input: process.stdin });
   for await (const line of input) {

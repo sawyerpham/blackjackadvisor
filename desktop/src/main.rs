@@ -257,6 +257,25 @@ fn main() {
             } else {
                 app.path().app_local_data_dir()?
             };
+            if !test {
+                let path = local.join("native-incidents.log");
+                let prior = std::panic::take_hook();
+                std::panic::set_hook(Box::new(move |info| {
+                    if let Ok(mut log) = std::fs::File::options()
+                        .create(true)
+                        .append(true)
+                        .open(&path)
+                    {
+                        let _ = writeln!(
+                            log,
+                            "{:?} native failure {}",
+                            std::time::SystemTime::now(),
+                            env!("CARGO_PKG_VERSION")
+                        );
+                    }
+                    prior(info);
+                }));
+            }
             let runtime = resources
                 .join("bridge/main.js")
                 .is_file()

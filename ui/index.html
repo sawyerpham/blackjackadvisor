@@ -103,6 +103,13 @@
       <button id="current" hidden>Go to active casino</button>
       <span class="minor" id="destination"></span>
     </div>
+    <details id="maintenance">
+      <summary>Backup and restore</summary>
+      <p class="minor">Local snapshots include this casino’s profiles, region positions and history. Restore adds missing entries and preserves newer records.</p>
+      <div class="row"><button data-archive="check">Check integrity</button><button data-archive="backup">Create backup</button>
+        <select id="backups" aria-label="Saved backups"></select><button data-archive="restore" disabled>Restore missing</button></div>
+      <p id="archiveResult" role="status" class="minor"></p>
+    </details>
     <div id="historyError" role="alert"></div>
     <details id="history">
       <summary id="historyTitle">Bet history</summary>

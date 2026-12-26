@@ -104,6 +104,24 @@ export async function casinoFolders(call, onSite) {
   const folder = $('folder');
   let active, generation, revision, page = 0, request = 0;
   let reportPage = 0;
+  async function maintenance(action = 'list') {
+    const host = folder.value;
+    if (!host) return;
+    try {
+      const result = await call('archive',{host,action,file:$('backups').value});
+      if (folder.value !== host) return;
+      if (action === 'list') {
+        $('backups').replaceChildren(...result.map(f=>new Option(local(Number(f.split('.')[0])),f)));
+        document.querySelector('[data-archive=restore]').disabled = !result.length;
+      } else {
+        setText('archiveResult',result);
+        await maintenance();
+        if (action === 'restore') await show();
+      }
+    } catch (error) { setText('archiveResult',error.message); }
+  }
+  $('maintenance').ontoggle = () => { if ($('maintenance').open) maintenance(); };
+  for (const button of $('maintenance').querySelectorAll('button')) button.onclick = () => maintenance(button.dataset.archive);
   async function reports(page) {
     const host = folder.value;
     if (!host || !$('sessions').open) return;
@@ -131,6 +149,10 @@ export async function casinoFolders(call, onSite) {
     $('history').hidden = $('sessions').hidden = !host;
     if ($('reports').dataset.host !== host) {
       $('reports').dataset.host = host;
+      $('maintenance').hidden = !host;
+      $('backups').replaceChildren();
+      setText('archiveResult','');
+      if ($('maintenance').open) maintenance();
       $('reports').replaceChildren();
       setText('reliability', '');
       reports(0);

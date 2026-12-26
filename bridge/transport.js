@@ -1,3 +1,4 @@
+import { archive,crash } from './archive.js';
 import { carryOver } from './budget.js';
 import { AutoHistory, casinoHost } from './history.js';
 import { AutoSafety, claimClicks, approvalId } from './safety.js';
@@ -63,7 +64,7 @@ export async function tableTransport(table, directory, healthy = () => true) {
   await Promise.all(table.frames().map(f => f.evaluate(listenForTakeover)));
   table.on('framenavigated', f => { if (f === table.mainFrame()) stop('navigation', true); });
   table.on('close', () => stop('closed', true));
-  table.on('crash', () => stop('crash', true));
+  table.on('crash', () => { crash(directory,'table'); stop('crash', true); });
   table.once('close', () => history.dispose());
   table.on('popup', () => { if (safety) stop('popup'); });
   table.on('framedetached', () => { if (safety) stop('layout'); });
@@ -88,6 +89,17 @@ export async function tableTransport(table, directory, healthy = () => true) {
   async function dispatch(command) {
     const host = site(), op = command.op;
     if (op === 'site') return { host, generation, revision: history.revision, storageError, reason };
+    if (op === 'incident') {
+      crash(directory,'controller');
+      if (safety || arming) stop('crash');
+      return;
+    }
+    if (op === 'archive') {
+      if (command.action === 'list') return archive(history,command.host,'list');
+      const unlock = await claimClicks();
+      try { return await archive(history,command.host,command.action,command.file); }
+      finally { unlock(); }
+    }
     if (op === 'library') return history.library(host);
     if (op === 'regions') {
       if (host !== command.host) throw new Error('Active casino changed.');

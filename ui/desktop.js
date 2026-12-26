@@ -90,7 +90,12 @@ export async function start() {
     const test = await invoke('initialize');
     await invoke('train', rankTemplates());
     window.tableControl = dispatch;
-    if (!test) void showUpdate();
+    if (!test) {
+      const report = () => dispatch({op:'incident'}).catch(()=>{});
+      window.addEventListener('error',report);
+      window.addEventListener('unhandledrejection',report);
+      void showUpdate();
+    }
     if (test) {
       await selfTest();
       await invoke('checked', { error: '' });
