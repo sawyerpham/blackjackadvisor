@@ -1,10 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-
-const pageSize = 10;
+import os from 'node:os';
+import { CasinoStore } from './casino-store.js';
 const validHost = host => typeof host === 'string' && host.length <= 253 &&
   /^(?:[a-z0-9_-]+\.)*[a-z0-9_-]+$|^\[[a-f0-9:]+\]$/.test(host);
+
+export function autoDirectory(local) {
+  if (process.platform !== 'darwin' || ['casinos','auto-settings.json'].some(file => fs.existsSync(path.join(local,file)))) return local;
+  return path.join(os.homedir(), 'Library', 'Application Support', 'local.blackjackadvisor.desktop');
+}
 
 export function casinoHost(url) {
   const site = new URL(url);
@@ -49,6 +54,7 @@ export class AutoHistory {
     this.root = path.join(directory, 'casinos');
     this.legacy = path.join(directory, 'auto-settings.json');
     this.revision = 0;
+    this.stores = new Map();
   }
 
   folder(host) {
@@ -56,63 +62,49 @@ export class AutoHistory {
     return path.join(this.root, host);
   }
 
+  store(host) {
+    if (!this.stores.has(host)) this.stores.set(host, new CasinoStore(this.folder(host)));
+    return this.stores.get(host);
+  }
+
   library(host) {
     const folders = fs.existsSync(this.root) ? fs.readdirSync(this.root, { withFileTypes: true })
       .filter(entry => entry.isDirectory() && validHost(entry.name)).map(entry => entry.name) : [];
     if (host && !folders.includes(host)) folders.push(host);
-    const file = host && path.join(this.folder(host), 'settings.json');
+    const profiles = host && fs.existsSync(this.folder(host)) ? this.store(host).profiles() : [];
     return {
       host, folders: folders.sort(),
-      profiles: file && fs.existsSync(file) ? read(file) : [],
+      profiles,
       legacy: fs.existsSync(this.legacy) ? read(this.legacy) : [],
     };
   }
 
   save(host, input) {
     const settings = setup(input);
-    const file = host ? path.join(this.folder(host), 'settings.json') : this.legacy;
-    const profiles = fs.existsSync(file) ? read(file) : [];
-    const index = profiles.findIndex(s => s.name === settings.name);
-    profiles[index < 0 ? profiles.length : index] = settings;
-    write(file, profiles);
+    if (host) this.store(host).save(settings);
+    else {
+      const profiles = fs.existsSync(this.legacy) ? read(this.legacy) : [];
+      const index = profiles.findIndex(s => s.name === settings.name);
+      profiles[index < 0 ? profiles.length : index] = settings;
+      write(this.legacy, profiles);
+    }
     this.revision++;
     return this.library(host);
   }
 
   page(host, page = 0) {
-    const dir = path.join(this.folder(host), 'bets');
-    const files = fs.existsSync(dir) ? fs.readdirSync(dir)
-      .filter(name => /^\d{13}-[0-9a-f-]{36}\.json$/.test(name)).sort().reverse() : [];
-    if (!Number.isSafeInteger(page) || page < 0) throw new Error('Invalid page.');
-    const offset = page * pageSize;
-    const bets = files.slice(offset, offset + pageSize).map(file => {
-      try { return read(path.join(dir, file)); }
-      catch { return { unreadable: file }; }
-    });
-    const file = path.join(this.folder(host), 'settings.json');
-    const tables = fs.existsSync(file) ? read(file).map(s => s.name + ' · ' + s.decks + ' decks') : [];
-    return { bets, tables, activeId: this.bet?.host === host ? this.bet.id : null, count: files.length, more: offset + pageSize < files.length, revision: this.revision };
+    if (!fs.existsSync(this.folder(host))) return { bets: [], tables: [], activeId: null, count: 0, more: false, revision: this.revision };
+    const store = this.store(host);
+    const { rows: bets, count, more } = store.page('bets', page);
+    const tables = store.profiles().map(s => s.name + ' · ' + s.decks + ' decks');
+    return { bets, tables, activeId: this.bet?.host === host ? this.bet.id : null, count, more, revision: this.revision };
   }
 
   sessions(host, page = 0) {
-    if (!Number.isSafeInteger(page) || page < 0) throw new Error('Invalid page.');
-    const dir = path.join(this.folder(host), 'sessions');
-    const files = fs.existsSync(dir) ? fs.readdirSync(dir)
-      .filter(f => /^\d{13}-[0-9a-f-]{36}\.json$/.test(f)).sort().reverse() : [];
-    const totals = { clicks: 0, errors: 0, misreads: 0, stopped: 0, shoes: 0, pen: 0 };
-    const rows = [];
-    for (const [i, f] of files.entries()) {
-      try {
-        const r = read(path.join(dir, f));
-        totals.clicks += r.clicks;
-        totals.misreads += r.misreads;
-        if (r.failed) totals.errors++;
-        if (!['manual','shuffle','limit'].includes(r.reason)) totals.stopped++;
-        if (r.reason === 'shuffle' && r.dealt) { totals.shoes++; totals.pen += r.dealt / (52 * r.decks); }
-        if (Math.floor(i / pageSize) === page) rows.push(r);
-      } catch { totals.errors++; }
-    }
-    return { rows, totals, count: files.length, more: files.length > (page + 1) * pageSize };
+    if (!fs.existsSync(this.folder(host))) return {
+      rows: [], totals: { clicks: 0, misreads: 0, errors: 0, stopped: 0, shoes: 0, pen: 0 }, count: 0, more: false,
+    };
+    return this.store(host).sessions(page);
   }
 
   note(text, data = {}) {
@@ -127,7 +119,7 @@ export class AutoHistory {
     const last = r.events.at(-1);
     if (last?.text === text && !data.result && !data.click && last.round === data.round) return;
     r.events.push({ at: now(), text, ...data });
-    write(this.reportFile, r);
+    this.store(r.host).write('sessions', this.reportId, r);
     this.revision++;
   }
 
@@ -147,7 +139,7 @@ export class AutoHistory {
     this.folder(host);
     if (this.bet) throw new Error('Previous record still open.');
     this.session = { host, settings: setup(input), sessionId: randomUUID() };
-    this.reportFile = path.join(this.folder(host), 'sessions', Date.now() + '-' + this.session.sessionId + '.json');
+    this.reportId = Date.now() + '-' + this.session.sessionId;
     this.report = { ...this.session, started: now(), decks: input.decks, mode: input.mode,
       clicks: 0, misreads: 0, net: 0, events: [], dealt: 0 };
     this.note('Session started');
@@ -155,7 +147,7 @@ export class AutoHistory {
 
   persist() {
     const { host, id } = this.bet;
-    write(path.join(this.folder(host), 'bets', id + '.json'), this.bet);
+    this.store(host).write('bets', id, this.bet);
     this.revision++;
   }
 

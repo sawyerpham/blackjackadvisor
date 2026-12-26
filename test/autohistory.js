@@ -71,6 +71,30 @@ try {
   assert.equal(restored.page(second).count, 0);
   assert.deepEqual(restored.page(site, 1).bets.find(b => b.id === first.id), first);
 
+  const imported = 'previous.example.com';
+  const folder = path.join(tmp, 'casinos', imported);
+  const id = '1720000000000-12345678-1234-1234-1234-123456789abc';
+  for (const name of ['bets','sessions']) fs.mkdirSync(path.join(folder, name), { recursive: true });
+  const old = JSON.stringify({ id, host: imported, events: [{ key: 'double' }] });
+  const file = path.join(folder, 'bets', id + '.json');
+  fs.writeFileSync(file, old);
+  fs.writeFileSync(path.join(folder, 'settings.json'), JSON.stringify([{ name: 'Legacy', decks: 8 }]));
+  fs.writeFileSync(path.join(folder, 'sessions', id + '.json'), JSON.stringify({
+    dealt: 208, decks: 8, clicks: 5, misreads: 1, reason: 'shuffle', events: [],
+  }));
+  const migrated = new AutoHistory(tmp);
+  assert.equal(migrated.library(imported).profiles[0].name, 'Legacy');
+  assert.deepEqual(migrated.page(imported).bets, [JSON.parse(old)]);
+  assert.deepEqual(migrated.sessions(imported).totals, { clicks: 5, misreads: 1, errors: 0, stopped: 0, shoes: 1, pen: 0.5 });
+  migrated.save(imported, { name: 'Legacy', decks: 6 });
+  const reopened = new AutoHistory(tmp);
+  assert.equal(reopened.library(imported).profiles[0].decks, 6);
+  assert.equal(reopened.page(imported).count, 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), old);
+  assert.equal(fs.readFileSync(path.join(folder, 'history.sqlite')).subarray(0, 15).toString(), 'SQLite format 3');
+  assert.equal(reopened.page('unvisited.example.com').count, 0);
+  assert.ok(!fs.existsSync(path.join(tmp, 'casinos', 'unvisited.example.com')));
+
   const blocked = new AutoHistory(path.join(tmp, 'auto-settings.json'));
   assert.throws(() => blocked.arm(site, settings));
   assert.throws(() => blocked.prepare({ step: { key: 'spot', add: 1 }, stats: {} }));
