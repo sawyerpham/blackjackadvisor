@@ -322,7 +322,8 @@ impl Solver {
             values.push(("split", (1. - p) * value - p));
         }
         if two && rules["lateSurrender"] == true && rules["european"] != true {
-            values.push(("surrender", -0.5));
+            // Surrender comes after the peek, so a dealer natural still takes the whole bet.
+            values.push(("surrender", (1. - p) * -0.5 - p));
         }
         let mut best = values[0];
         let mut ev = json!({});

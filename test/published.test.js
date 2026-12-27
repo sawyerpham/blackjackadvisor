@@ -7,6 +7,7 @@ const sources = {
   s17: 'https://wizardofodds.com/games/blackjack/appendix/9/8ds17r4/',
   h17: 'https://wizardofodds.com/games/blackjack/appendix/9/6dh17r4/',
   european: 'https://wizardofodds.com/games/blackjack/appendix/9/euro-8ds17r4/',
+  surrender: 'https://wizardofodds.com/games/blackjack/surrender/',
   dealer: 'https://wizardofodds.com/games/blackjack/dealer-odds-blackjack-european-rules/',
   rules: 'https://gaming.ny.gov/subchapter-b-casino-gaming-parts-5300-5330#page=294',
 };
@@ -79,3 +80,30 @@ assert.equal(evaluate(['A','A'], '10', twos, s17).ev.split, -2, sources.rules);
 assert.equal(evaluate(['10','8'], 'A', sixes, s17).ev.stand, 1, sources.rules);
 assert.equal(evaluate(['10','8'], 'A', sixes, h17).ev.stand, -1, sources.rules);
 console.log('PASS — NY Gaming Commission § 5324.10 surrender, one-card doubles, split aces and soft 17.');
+
+/** Published 4 to 6 deck composition-dependent late surrender, with double after split. */
+function surrenders([a, b], up, hitSoft17) {
+  const total = Number(a) + Number(b);
+  if (a === '8' && b === '8') return hitSoft17 && up === 'A';
+  if (total === 16) return ['9', '10', 'A'].includes(up);
+  if (total === 15) return (up === '10' && a !== '7') || (hitSoft17 && up === 'A');
+  return total === 17 && hitSoft17 && up === 'A';
+}
+const surrenderHands = [];
+for (const hitSoft17 of [false, true]) {
+  const rules = { ...h17, hitSoft17, doubleAfterSplit: true, lateSurrender: true };
+  for (const [i, a] of ranks.entries()) for (const b of ranks.slice(i)) {
+    if (a === 'A' || Number(a) + Number(b) < 12) continue;
+    for (const up of ['8', '9', '10', 'A']) {
+      const shoe = ranks.map(r => rules.decks * (r === '10' ? 16 : 4));
+      for (const card of [a, b, up]) shoe[ranks.indexOf(card)]--;
+      surrenderHands.push({ player: [a, b], dealerUp: up, shoe, rules });
+    }
+  }
+}
+for (const [i, { best }] of solve(surrenderHands).results.entries()) {
+  const { player, dealerUp, rules } = surrenderHands[i];
+  assert.equal(best === 'surrender', surrenders(player, dealerUp, rules.hitSoft17),
+    `${player.join('+')} against ${dealerUp}, ${rules.hitSoft17 ? 'H17' : 'S17'} in ${sources.surrender}`);
+}
+console.log(`PASS — late surrender matches the published chart for ${surrenderHands.length} positions.`);

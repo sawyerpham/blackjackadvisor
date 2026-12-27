@@ -14,13 +14,25 @@ function rulesFor(rules, up, splits) {
   return { ...rules, dealerPeeks, ...(splits && !rules.doubleAfterSplit ? { allowDoubleDown: false } : {}) };
 }
 
+/** The reference engine prices surrender at a flat -0.5. After a peek, a dealer natural still takes the whole bet. */
+function chargeNaturals({ ev, ...rest }, up, shoe, rules) {
+  if (ev.surrender === undefined || !rules.dealerPeeks) return { ev, ...rest };
+  const hole = up === 'A' ? '10' : up === '10' ? 'A' : undefined;
+  const natural = hole ? shoe[rankIndex(hole)] / shoe.reduce((a, b) => a + b, 0) : 0;
+  ev.surrender = -0.5 * (1 + natural);
+  let best = 'stand';
+  for (const action in ev) if (ev[action] > ev[best]) best = action;
+  return { ...rest, ev, best };
+}
+
 function compare(player, dealerUp, table, splitsTaken = 0, removed = []) {
   const rules = rulesFor(table, dealerUp, splitsTaken);
   const shoe = freshShoe(rules.decks);
   for (const rank of [...player, dealerUp, ...removed]) assert.ok(--shoe[rankIndex(rank)] >= 0);
   const start = performance.now();
-  const expected = evaluate(player, dealerUp, shoe, rules, splitsTaken);
+  const reference = evaluate(player, dealerUp, shoe, rules, splitsTaken);
   referenceTime += performance.now() - start;
+  const expected = chargeNaturals(reference, dealerUp, shoe, rules);
   const actions = expected.isBlackjack ? ['stand'] : availableActions(player, rules, splitsTaken);
   assert.deepEqual(Object.keys(expected.ev).sort(), actions.sort());
   cases.push({ position: { player, dealerUp, shoe, rules, splitsTaken }, expected });

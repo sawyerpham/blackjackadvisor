@@ -33,6 +33,7 @@ plan([...buttons,'early','queued'], dealt, { early: true });
 plan([...buttons,'seat'], dealt, { mode: 'bet' });
 
 // Reference scores recorded from the original JavaScript scorer before the Rust port replaced it.
+// Surrender values after a peek were corrected by hand: that scorer left out the dealer natural.
 const reference = JSON.parse(fs.readFileSync(new URL('./fixtures/table-scores.json', import.meta.url)));
 const { stats, actions } = table(reference.map(r => r.read), steps);
 assert.deepEqual(actions, expected);
