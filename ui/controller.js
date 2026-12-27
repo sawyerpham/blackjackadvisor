@@ -504,10 +504,14 @@ $('halt').onclick = () => stop('Auto stopped. Check outstanding wagers manually.
 window.addEventListener('keydown', e => { if (session && e.key === 'Escape') $('halt').click(); });
 window.addEventListener('pagehide', () => { if (session) $('halt').click(); });
 
+// Holds the unanswered question until its reply is read, which is slightly after the dialog closes.
+let asking;
 /** Ask one question and return yes, no or an empty string if it was dismissed or the session ended. */
 async function ask(text, detail) {
   const dialog = $('verify');
   const token = run;
+  while (asking) await asking;
+  if (token !== run) return '';
   setText('question', text);
   setText('verifyTitle', detail ? 'Check a button' : 'Confirm table action');
   setText('decline', detail ? 'No' : 'Go back');
@@ -526,7 +530,9 @@ async function ask(text, detail) {
   }
   dialog.returnValue = '';
   dialog.showModal();
-  await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+  asking = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+  await asking;
+  asking = null;
   return token === run ? dialog.returnValue : '';
 }
 const verify = async text => await ask(text) === 'yes';
@@ -660,7 +666,7 @@ async function tick(token) {
       measure('Recognition',performance.now()-reading);
       if (token !== run) return;
       const { hands, visible, numbers, key, found, questions } = snapshot;
-      if (questions.length && !$('verify').open) void confirmButton(photograph(questions[0]));
+      if (questions.length && !asking) void confirmButton(photograph(questions[0]));
       const open = visible.has('open'), clicking = live(cfg.mode);
       const view = key + '/' + numbers.timer;
       if (view !== lastView) { changedAt = lastTime; lastView = view; }
@@ -808,7 +814,7 @@ async function tick(token) {
             lastShadow = id;
           }
           message('Shadow · ' + forecast);
-        } else if ($('verify').open) {
+        } else if (asking) {
           hold('Waiting for your confirmation.');
         } else if (waiting && !cancelRequested) {
           hold(waiting);

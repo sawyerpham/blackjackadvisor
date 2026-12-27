@@ -367,6 +367,12 @@ try {
     await table.evaluate(() => window.draw());
     await arm();
     if (readable) await table.evaluate(() => window.shift = 38);
+    // Report each closed question late, so a table reading always lands before the answer is recorded.
+    if (mode === 'play') await controller.evaluate(() => addEventListener('close', e => {
+      if (!e.isTrusted) return;
+      e.stopImmediatePropagation();
+      setTimeout(() => e.target.dispatchEvent(new Event('close')), 700);
+    }, true));
     if (mode === 'semi') {
       await controller.waitForSelector('#approve');
       assert.deepEqual(await table.evaluate(() => window.clicks), []);
@@ -382,7 +388,7 @@ try {
       await controller.waitForSelector('#verify[open]');
       assert.equal(await table.evaluate(() => window.clicks.length), 1);
       await answer('yes', "document.querySelector('#log').innerText.split('Confirmed Split').length === 3");
-      assert.deepEqual(asked.map(q => q.split(' ')[3]), ['Hit','Stand','Double','Split']);
+      assert.deepEqual(asked.map(q => q.split(' ')[3]), ['Hit','Stand','Double','Split'], 'each question is asked once');
     }
     await dealt(5);
     if (mode === 'bet') {
