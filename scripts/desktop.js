@@ -10,6 +10,15 @@ const cwd = fromRoot('desktop');
 const binary = 'blackjack-advisor' + (process.platform === 'win32' ? '.exe' : '');
 const cargo = path.join(os.homedir(), '.cargo', 'bin', process.platform === 'win32' ? 'cargo.exe' : 'cargo');
 const run = (command, args, dir = cwd) => execFileSync(command, args, { cwd: dir, stdio: 'inherit' });
+/** Run a check. On GitHub, keep the end of its error output for the public failure note. */
+function check(command, args, dir) {
+  try { execFileSync(command, args, { cwd: dir, stdio: ['inherit','inherit', process.env.GITHUB_ACTIONS ? 'pipe' : 'inherit'] }); }
+  catch (err) {
+    if (!err.stderr) throw err;
+    process.stderr.write(err.stderr);
+    throw new Error(path.basename(args[0]) + ' failed · ' + (err.signal ?? err.status) + '\n' + String(err.stderr).trim().slice(-2500));
+  }
+}
 const mode = process.argv[2];
 if (process.env.GITHUB_ACTIONS) process.on('uncaughtExceptionMonitor', err => {
   console.log('::error::' + String(err.stack).replaceAll('%','%25').replaceAll('\n','%0A'));
@@ -26,9 +35,9 @@ if (mode === 'build') {
 }
 else if (mode === 'test') {
   if (process.platform === 'win32') testShortcut(path.join(release, 'auto-stop.exe'));
-  run(path.join(release, binary), ['--self-test']);
+  check(path.join(release, binary), ['--self-test'], cwd);
   for (const file of fs.readdirSync(fromRoot('test')).filter(file => file.endsWith('.test.js')).sort()) {
-    run(process.execPath, ['test/' + file], ROOT);
+    check(process.execPath, ['test/' + file], ROOT);
   }
 } else run(path.join(release, binary), []);
 
@@ -37,6 +46,20 @@ function stageBridge(bridge) {
     copy(fromRoot(file), path.join(bridge, file));
   }
   fs.writeFileSync(path.join(bridge,'package.json'), '{"type":"module"}');
+}
+
+/** Download the license for the packaged Node version, waiting out brief network failures. */
+async function nodeLicense(version) {
+  let reason;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 3000 * 2 ** attempt));
+    try {
+      const reply = await fetch('https://raw.githubusercontent.com/nodejs/node/' + version + '/LICENSE', { signal: AbortSignal.timeout(20000) });
+      if (reply.ok) return await reply.text();
+      reason = reply.status;
+    } catch (err) { reason = err.message; }
+  }
+  throw new Error('Cannot include Node license for ' + version + ' · ' + reason);
 }
 
 function stageRuntime(bridge, node, chrome) {
@@ -90,9 +113,7 @@ async function buildWindows() {
     stageBridge(bridge);
     const dir = stageRuntime(bridge, path.join(runtime, 'node_modules/node-win-x64/bin/node.exe'), path.dirname(chrome));
     const version = execFileSync(path.join(dir, 'node.exe'), ['-v'], { encoding: 'utf8' }).trim();
-    const license = await fetch('https://raw.githubusercontent.com/nodejs/node/' + version + '/LICENSE');
-    if (!license.ok) throw new Error('Cannot include Node license for ' + version);
-    fs.writeFileSync(path.join(dir, 'NODE-LICENSE'), await license.text());
+    fs.writeFileSync(path.join(dir, 'NODE-LICENSE'), await nodeLicense(version));
     copy(path.join(release, 'auto-stop.exe'), path.join(bridge, 'auto-stop.exe'));
     publisher?.sign(path.join(bridge,'auto-stop.exe'));
     copy(path.join(release, binary), path.join(stage, binary));

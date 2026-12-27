@@ -15,8 +15,11 @@ function listenForTakeover() {
   addEventListener('offline', () => report('offline'));
 }
 
-/** Bind the safety state and history to one table for the private desktop pipe. */
-export async function tableTransport(table, directory, healthy = () => true) {
+/**
+ * Bind the safety state and history to one table for the private desktop pipe. A click is refused once its
+ * frame is older than the freshness limit in milliseconds. Only tests on shared build machines raise it.
+ */
+export async function tableTransport(table, directory, healthy = () => true, freshness = 650) {
   const history = new AutoHistory(directory);
   const site = () => table.isClosed() ? '' : casinoHost(table.url());
   let generation = 0, serial = 0, last, safety, release, pendingPointer, reason, allowInput = false;
@@ -130,6 +133,10 @@ export async function tableTransport(table, directory, healthy = () => true) {
         return {width:innerWidth,height:innerHeight,boxes};
       });
     }
+    if (op === 'buttons') {
+      if (host !== command.host) throw new Error('Active casino changed.');
+      return history.buttons(host,command.name,command.answers);
+    }
     if (op === 'review') {
       const releaseReview = await claimClicks();
       try { return history.review(command.host, command.betId); }
@@ -235,11 +242,11 @@ export async function tableTransport(table, directory, healthy = () => true) {
       const { x, y } = guard.authorize(command);
       const [width, height] = current.size.split(',').map(Number);
       if (x < 0 || x >= width || y < 0 || y >= height || current.size !== await geometry({ x, y }) ||
-          epoch !== generation || safety !== guard || Date.now() - current.time > 650) {
+          epoch !== generation || safety !== guard || Date.now() - current.time > freshness) {
         throw new Error('Stale or invalid click. Check the table.');
       }
       const sent = history.prepare(command);
-      if (interlock() || Date.now() - current.time > 650) throw new Error('History write delayed click. Check the table.');
+      if (interlock() || Date.now() - current.time > freshness) throw new Error('History write delayed click. Check the table.');
       const pointer = Promise.withResolvers();
       pendingPointer = pointer;
       const timeout = setTimeout(() => pointer.resolve(false), 1000);

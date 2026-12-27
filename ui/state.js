@@ -29,6 +29,9 @@ export function targets(cfg) {
   return { hands, buttons };
 }
 
+/** Check whether two regions share any pixels. */
+export const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
 /**
  * Compare a current pixel patch with its calibration sample to check whether the same control
  * is enabled.

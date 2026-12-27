@@ -1,4 +1,5 @@
 import { rankTemplates } from './recognize.js';
+import { decisionFor, phrases } from './buttons.js';
 
 const invoke = window.__TAURI__.core.invoke;
 let buffer;
@@ -37,10 +38,22 @@ export async function readHands(regions, light, report) {
   return Object.fromEntries(entries.map(([key], i) => [key, hands[i].map(([rank])=>rank)]));
 }
 
+/** Read printed words from an image with the text recognizer built into the operating system. */
+export async function readText(image) {
+  const packed = new Uint8Array(image.data.length + 8);
+  const header = new DataView(packed.buffer);
+  header.setUint32(0, image.width, true);
+  header.setUint32(4, image.height, true);
+  packed.set(image.data, 8);
+  return invoke('text', packed).catch(reason => { throw new Error(String(reason)); });
+}
+
 /** Verify the isolated table, native image processing, decision engine and planned controls without arming. */
 async function selfTest() {
   const site = await dispatch({ op: 'site' });
   if (site.host !== 'practice.invalid') throw new Error('Expected isolated practice tab');
+  // macOS suspends a hidden window about three seconds after it loads unless the app opts out. Outlast that here.
+  for (let i = 0; i < 10; i++) await new Promise(resolve => setTimeout(resolve, 500));
   const { image:photo } = await capture();
   if (photo.width !== 960 || photo.height !== 640) throw new Error('Practice viewport size mismatch');
   const canvas = document.createElement('canvas');
@@ -66,6 +79,16 @@ async function selfTest() {
     const result = await readHands({ player: image, dealer: image }, light);
     if (result.player.join('') !== 'A88TK' || result.dealer.join('') !== 'A88TK') throw new Error(JSON.stringify(result));
   }
+  ctx.fillStyle = '#263551';
+  ctx.fillRect(0,0,350,60);
+  ctx.font = 'bold 18px Arial';
+  ctx.fillStyle = 'white';
+  ['Hit','Stand','Double'].forEach((label, i) => ctx.fillText(label, 14 + i * 115, 36));
+  let labels = '';
+  // Windows without a text recognition language falls back to highlighting, so this is not a failure there.
+  try { labels = phrases(await readText(ctx.getImageData(0,0,350,60))).map(p => decisionFor(p.text)).join(); }
+  catch (error) { if (!error.message.includes('Install a Windows language')) throw error; }
+  if (labels && labels !== 'hit,stand,double') throw new Error('Button names misread · ' + labels);
   const settings = { decks: 8, cut: 200, peek: 'ace', mode: 'full' };
   const stats = await dispatch({ op: 'score', counts: { 5: 1, 6: 2 }, settings, dealer: ['6'], cards: ['5','6'],
     seated: true, playAnyway: false, limit: 2 });

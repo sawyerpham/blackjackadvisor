@@ -1,1 +1,1 @@
-Clearer table setup. Take screenshot is now Freeze table view, and the instructions explain how to highlight cards and controls. Saved region positions still work.
+Play buttons are now found by name. Hit, Stand, Double, Split and Surrender are read from the screen when they appear, and you confirm each one the first time. Dragging a box around a button still works. On a Mac, the controller no longer risks being paused by the system while its window is hidden. Table setup also has clearer wording, with Freeze table view in place of Take screenshot.

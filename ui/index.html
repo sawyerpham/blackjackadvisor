@@ -54,6 +54,7 @@
   #verify { max-width:min(420px,90vw); background:var(--panel); color:var(--ink); border:1px solid #455675; border-radius:12px; }
   #verify::backdrop { background:#000a; }
   #question { white-space:pre-line; line-height:1.65; }
+  #picture { display:block; max-width:100%; margin-top:12px; border-radius:8px; }
   @media (max-width:560px) {
     body { padding:8px; }
     main { gap:8px; }
@@ -224,6 +225,7 @@
     <h2>2 · Highlight the table</h2>
     <p class="minor">Freeze the table view, choose what to highlight and drag a box around it. Highlight as many items as you can see, then freeze a new view when the next control appears. Include the button label and a stable border. The chip selection outline must be inside its box. For each seat and dealer, select the rank strip with space for hits and the dealer reveal.</p>
     <div class="row"><button id="capture">Freeze table view</button><select id="target" aria-label="Item to highlight"></select><span id="progress"></span></div>
+    <p id="named" class="minor"></p>
     <p id="hint" class="minor"></p>
     <div id="stage" hidden><canvas id="frame"></canvas><span id="selection" hidden></span></div>
     <div class="row"><button id="saveLayout" disabled>Save region positions</button>
@@ -231,7 +233,7 @@
     <p id="validation" class="minor" role="status"></p>
     <div id="samples"></div>
     <p class="minor">Use one stable wager readout for the empty total and every allowed amount. Highlight it when those values are already visible. Use practice play for setup. No images are saved to disk.</p>
-    <button id="clear">Clear highlights</button>
+    <button id="clear">Clear highlights and button answers</button>
   </section>
   <section id="analytics" class="panel" hidden>
     <div class="row"><h2>Analytics</h2><button id="refresh">Refresh</button></div>
@@ -262,8 +264,10 @@
       <button id="checkUpdate">Check for updates</button></div>
     <p id="version"></p>
     <p id="newNotes"></p>
-    <details><summary>What’s new in 2.0.1</summary>
+    <details><summary>What’s new in 2.1.0</summary>
       <ul>
+        <li>Play buttons are found by name when they appear, and you confirm each one the first time</li>
+        <li>On a Mac, the system no longer pauses the controller while its window is hidden</li>
         <li>Clearer table setup, with Freeze table view in place of Take screenshot</li>
       </ul>
     </details>
@@ -281,9 +285,10 @@
 </main>
 <dialog id="verify">
   <form method="dialog">
-    <h2>Confirm table action</h2>
+    <h2 id="verifyTitle">Confirm table action</h2>
+    <canvas id="picture" hidden></canvas>
     <p id="question"></p>
-    <div class="row"><button value="no" autofocus>Go back</button><button value="yes">Confirm</button></div>
+    <div class="row"><button id="decline" value="no" autofocus>Go back</button><button id="accept" value="yes">Confirm</button></div>
   </form>
 </dialog>
 <script src="/play.js"></script>

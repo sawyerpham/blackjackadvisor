@@ -34,6 +34,15 @@ try {
   assert.deepEqual(openHistory().layout(site,'Table').boxes,boxes);
   assert.equal(history.layout(second,'Table'),null);
   assert.throws(()=>history.layout(site,'Table',{width:25,height:25,boxes}));
+  const seen = {ready:true,x:0.4,y:0.9,ink:[255,255,255],paper:[20,90,60]};
+  assert.deepEqual(history.buttons(site,'Table'),{});
+  history.buttons(site,'Table',{hit:[{...seen,png:'private'}]});
+  assert.deepEqual(openHistory().buttons(site,'Table'),{hit:[seen]});
+  assert.deepEqual(history.buttons(second,'Table'),{});
+  for (const bad of [{chip:[seen]},{hit:[{...seen,x:2}]},{hit:[{...seen,ink:[1,2]}]},{hit:[{...seen,ready:1}]}]) {
+    assert.throws(()=>history.buttons(site,'Table',bad));
+  }
+  assert.deepEqual(history.buttons(site,'Table',{}),{});
   history.arm(site, settings);
   const click = (key, round = 1) => history.prepare({
     step: { key, add: key === 'spot' ? 1 : 0, goal: 1 },

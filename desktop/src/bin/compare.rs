@@ -1,6 +1,7 @@
 use blackjack_advisor::recognition::Reader;
 use blackjack_advisor::solver::{Position, Solver};
 use blackjack_advisor::table::{next, score, Read, Snapshot};
+use blackjack_advisor::text;
 use serde_json::{json, Value};
 use std::io::{BufRead, Read as _, Write};
 use std::time::Instant;
@@ -19,6 +20,7 @@ fn serve() {
         let result = match command["op"].as_str() {
             Some("train") => reader.train(&bytes).map(|_| Value::Null),
             Some("recognize") => reader.read(&bytes).map(|hands| json!(hands)),
+            Some("text") => text::read(&bytes).map(|lines| json!(lines)),
             Some("score") => serde_json::from_value(command)
                 .map_err(|e| e.to_string())
                 .and_then(|read| score(&mut solver, read)),

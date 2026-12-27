@@ -3,7 +3,7 @@ mod download;
 mod rollback;
 mod runtime;
 mod updates;
-use blackjack_advisor::{recognition::Reader, solver::Solver, table};
+use blackjack_advisor::{recognition::Reader, solver::Solver, table, text};
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -16,6 +16,15 @@ use tauri::{
     Manager, State, WebviewWindow, WebviewWindowBuilder,
 };
 use updates::Updates;
+
+/// The last startup step reached, reported if the desktop check stops responding.
+static STEP: Mutex<&str> = Mutex::new("opening the window");
+
+fn step(name: &'static str) {
+    if let Ok(mut step) = STEP.lock() {
+        *step = name;
+    }
+}
 
 struct Bridge {
     process: Child,
@@ -172,6 +181,7 @@ async fn control(app: tauri::AppHandle, command: Value) -> Result<Value, String>
 
 #[tauri::command]
 async fn frame(app: tauri::AppHandle, clip: Option<Value>) -> Result<tauri::ipc::Response, String> {
+    step("capturing the table");
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Desktop>();
         let mut bridge = state.bridge.lock().map_err(|_| "Table unavailable")?;
@@ -188,6 +198,7 @@ async fn frame(app: tauri::AppHandle, clip: Option<Value>) -> Result<tauri::ipc:
             .output
             .read_exact(&mut data[header..])
             .map_err(|_| "Incomplete table image")?;
+        step("showing the captured table");
         Ok(tauri::ipc::Response::new(data))
     })
     .await
@@ -196,6 +207,7 @@ async fn frame(app: tauri::AppHandle, clip: Option<Value>) -> Result<tauri::ipc:
 
 #[tauri::command]
 async fn initialize(app: tauri::AppHandle, window: WebviewWindow) -> Result<bool, String> {
+    step("placing the windows");
     #[cfg(not(windows))]
     let layout_request = json!({"op":"layout"});
     #[cfg(windows)]
@@ -243,6 +255,7 @@ async fn initialize(app: tauri::AppHandle, window: WebviewWindow) -> Result<bool
 
 #[tauri::command]
 fn train(state: State<Desktop>, request: Request<'_>) -> Result<(), String> {
+    step("learning the rank shapes");
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("Invalid font data".into());
     };
@@ -258,6 +271,7 @@ fn recognize(
     state: State<Desktop>,
     request: Request<'_>,
 ) -> Result<Vec<Vec<(String, u8)>>, String> {
+    step("reading ranks");
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("Invalid rank data".into());
     };
@@ -266,6 +280,18 @@ fn recognize(
         .lock()
         .map_err(|_| "Reader unavailable")?
         .read(bytes)
+}
+
+#[tauri::command]
+async fn text(request: Request<'_>) -> Result<Vec<text::Line>, String> {
+    step("reading button names");
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Invalid text image".into());
+    };
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || text::read(&bytes))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -344,7 +370,8 @@ fn main() {
             if test {
                 std::thread::spawn(|| {
                     std::thread::sleep(std::time::Duration::from_secs(150));
-                    eprintln!("Desktop check timed out");
+                    let step = STEP.lock().map_or("an unknown step", |step| *step);
+                    eprintln!("Desktop check timed out while {step}");
                     std::process::exit(1);
                 });
             }
@@ -358,6 +385,7 @@ fn main() {
             initialize,
             train,
             recognize,
+            text,
             checked,
             updates::update_status,
             updates::check_updates,

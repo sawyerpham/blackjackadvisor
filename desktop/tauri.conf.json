@@ -1,13 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Blackjack Advisor",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "identifier": "local.blackjackadvisor.desktop",
   "build": { "frontendDist": "../ui" },
   "app": {
     "withGlobalTauri": true,
     "windows": [
-      { "create": false, "label": "main", "title": "Blackjack Advisor", "url": "index.html", "width": 580, "height": 825, "minWidth": 400, "minHeight": 380 }
+      { "create": false, "label": "main", "title": "Blackjack Advisor", "url": "index.html", "width": 580, "height": 825, "minWidth": 400, "minHeight": 380, "backgroundThrottling": "disabled" }
     ],
     "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'" }
   },

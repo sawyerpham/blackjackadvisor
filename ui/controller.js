@@ -1,15 +1,19 @@
 import { workspace } from './workspace.js';
-import { modes, live, guardTargets, checkReading, splitStatus, Acknowledgement, Limits } from './guards.js';
+import { modes, live, decisions, guardTargets, checkReading, splitStatus, Acknowledgement, Limits } from './guards.js';
 import { casinoFolders, endings } from './history.js';
 import { createNumberReader } from './recognize.js';
-import { capture, readHands, start } from './desktop.js';
-import { AutoSession, display, targets, matches, distinctive } from './state.js';
+import { capture, readHands, readText, start } from './desktop.js';
+import { AutoSession, display, targets, matches, distinctive, overlaps } from './state.js';
+import { ButtonFinder } from './buttons.js';
 
 const form = $('config'), canvas = $('frame'), context = canvas.getContext('2d', { willReadFrequently: true });
 const readNumber = createNumberReader();
 let request, approved, armedAt, cfg, regions, labels, source, drag, session, run = 0, armed = false, latest;
 let savedLayout, rawHands, changes = {}, correctionRevision = 0;
 let boxes = {}, samples = {}, profiles = [], activeHost = '';
+let finder = new ButtonFinder([]), settled;
+/** List the play buttons left for the text reader. Highlighting one by hand always takes priority. */
+const automatic = () => finder.available ? finder.keys.filter(k => !boxes[k]) : [];
 const call = (op, args = {}) => window.tableControl({ op, ...args });
 const message = text => setText('message', text);
 const info = frame => ({ generation: frame.generation, id: frame.id });
@@ -123,18 +127,27 @@ form.onsubmit = e => {
   resetSamples();
   regions = { ...targets(cfg), ...guardTargets(cfg) };
   labels = { ...regions.hands, ...regions.buttons, ...regions.markers, ...regions.numbers };
+  finder = new ButtonFinder(decisions.filter(k => k in regions.buttons));
   $('target').replaceChildren(...Object.entries(labels).map(([id, name]) => new Option(name, id)));
   $('options').open = false;
   $('calibrate').hidden = false;
   progress();
-  message('Freeze the table view, then highlight each requested item.');
+  message('Freeze the table view, then highlight each requested item.' +
+    (finder.keys.length ? ' Play buttons are found by name when they appear.' : ''));
 };
 
 function progress() {
-  const next = Object.keys(labels).find(k => !boxes[k]);
+  const named = automatic();
+  const needed = Object.keys(labels).filter(k => !named.includes(k));
+  const next = needed.find(k => !boxes[k]);
+  for (const option of $('target').options) {
+    option.textContent = labels[option.value] + (named.includes(option.value) ? ' · found by name' : '');
+  }
   $('watch').disabled = !!next;
   $('saveLayout').disabled = $('validate').disabled = !!next;
-  setText('progress', Object.keys(boxes).length + ' / ' + Object.keys(labels).length);
+  setText('progress', needed.filter(k => boxes[k]).length + ' / ' + needed.length);
+  setText('named', !finder.keys.length ? '' : !finder.available ? 'The text reader is unavailable, so highlight the play buttons by hand.'
+    : named.length ? named.map(k => labels[k]).join(', ') + ' · found by name during your turn. Confirm each one the first time it appears. Highlight one by hand if its name is not recognized.' : '');
   setText('health', next ? 'Missing · ' + labels[next] : 'Everything highlighted · waiting for a stable reading.');
   if (next) $('target').value = next;
   $('target').onchange();
@@ -152,10 +165,51 @@ $('target').onchange = () => {
     : k === 'spot' ? 'Choose a fixed part of the clickable spot that stays visible as chips stack.'
     : k in regions.numbers ? 'Frame digits only with padding, no currency symbol or label. Use a fixed decimal format.'
     : k in regions.markers ? 'Select a distinctive, stable label. The table name, stakes and seat markers must stay visible throughout play.'
+    : automatic().includes(k) ? 'Nothing to do. This button is found by name. Draw a box only to override that.'
     : k in regions.hands ? 'Keep totals, suit symbols and neighboring seats outside the rank strip.'
     : 'Draw a tight box around the enabled control or indicator. Include distinctive text or artwork.');
 };
-$('clear').onclick = () => { resetSamples(); progress(); message('Highlights cleared.'); };
+$('clear').onclick = async () => {
+  resetSamples();
+  finder.answers = {};
+  progress();
+  message('Highlights and button answers cleared.');
+  await saveAnswers();
+};
+
+async function saveAnswers() {
+  try { await call('buttons', { host: activeHost, name: cfg.name, answers: finder.answers }); }
+  catch { setText('validation', 'Could not save the button answers. They last until the app closes.'); }
+}
+
+/** Find named play buttons in the current view. A frozen view reports each one without waiting for movement to end. */
+async function findButtons(frozen = false) {
+  const keys = automatic();
+  if (!keys.length) return { found: {}, questions: [] };
+  const started = performance.now();
+  const lines = await readText(context.getImageData(0, 0, canvas.width, canvas.height));
+  measure('Button text', performance.now() - started);
+  return finder.scan(lines, canvas, crop, { keys, frozen, avoid: Object.keys(regions.hands).map(k => boxes[k]).filter(Boolean) });
+}
+
+/** Show the button and ask whether it is the named decision. Closing the dialog leaves it undecided. */
+async function confirmButton(question) {
+  const { key, box, picture } = question;
+  const owner = finder;
+  const reply = await ask('Is this the ' + labels[key] + ' button, lit up and ready to press?\nAnswer No if it is dimmed or is not a button.', { picture, box });
+  if (!reply || owner !== finder) return;
+  finder.answer(question, reply === 'yes');
+  log((reply === 'yes' ? 'Confirmed ' : 'Rejected ') + labels[key] + ' button');
+  await saveAnswers();
+}
+
+/** Copy the button with its surroundings before the next frame replaces them. */
+function photograph(question) {
+  const { box } = question;
+  const x = Math.max(0, box.x - 2 * box.h), y = Math.max(0, box.y - Math.round(1.5 * box.h));
+  const right = Math.min(canvas.width, box.x + box.w + 2 * box.h), bottom = Math.min(canvas.height, box.y + box.h + Math.round(1.5 * box.h));
+  return { ...question, box: { ...box, x: box.x - x, y: box.y - y }, picture: crop({ x, y, w: right - x, h: bottom - y }) };
+}
 
 const timings = {};
 function measure(metric, ms) {
@@ -178,7 +232,7 @@ function bounds() {
   return {x,y,width:Math.max(...list.map(b=>b.x+b.w))-x,height:Math.max(...list.map(b=>b.y+b.h))-y};
 }
 async function frame() {
-  const shot = await capture(session ? bounds() : null);
+  const shot = await capture(session && !automatic().length ? bounds() : null);
   const {image,clip} = shot;
   try {
     if (shot.host !== activeHost) throw new Error('Casino changed. Check the active setup.');
@@ -207,13 +261,22 @@ $('capture').onclick = async () => {
     await frame();
     $('stage').hidden = false;
     savedLayout = await call('regions',{host:activeHost,name:cfg.name});
+    if (!Object.keys(finder.answers).length) finder.load(await call('buttons',{host:activeHost,name:cfg.name}));
     $('target').onchange();
     if (savedLayout) setText('validation','Saved layout found. Verify each outline on this frozen view or redraw it.');
     message('View frozen. Choose an item and drag a box around it.');
+    try {
+      const { questions } = await findButtons(true);
+      for (const question of questions.map(photograph)) await confirmButton(question);
+    } catch (err) {
+      finder.available = false;
+      setText('validation', err.message);
+    }
+    progress();
   } catch (err) { message(err.message); }
   finally {
     $('capture').disabled = false;
-    $('watch').disabled = !Object.keys(labels).every(k => boxes[k]);
+    $('watch').disabled = !Object.keys(labels).every(k => boxes[k] || automatic().includes(k));
   }
 };
 
@@ -275,14 +338,12 @@ function mark(candidate) {
     for (const [id, a] of Object.entries(boxes)) {
       if (id === k || !['hit','stand','double','split','surrender','chip','spot','confirm','cancel'].includes(id)) continue;
       const betting = key => ['chip','spot','confirm','cancel'].includes(key);
-      if (betting(k) === betting(id) && b.x < a.x + a.w && a.x < b.x + b.w &&
-          b.y < a.y + a.h && a.y < b.y + b.h) return message('Separate controls in the same phase cannot overlap.');
+      if (betting(k) === betting(id) && overlaps(a, b)) return message('Separate controls in the same phase cannot overlap.');
     }
   }
   if (k in regions.hands) {
     for (const [id, a] of Object.entries(boxes)) {
-      if (id !== k && id in regions.hands && b.x < a.x + a.w && a.x < b.x + b.w &&
-          b.y < a.y + a.h && a.y < b.y + b.h) return message('Hand regions cannot overlap.');
+      if (id !== k && id in regions.hands && overlaps(a, b)) return message('Hand regions cannot overlap.');
     }
   } else if (!(k in regions.numbers)) {
     const pixels = crop(b).data;
@@ -358,7 +419,24 @@ async function read() {
     }
   }
   const { timer, ...stable } = numbers;
-  return { hands, visible, numbers, key: JSON.stringify([hands, [...visible], stable, correctionRevision]) };
+  // Buttons found by name are checked for movement on their own, so an answer never makes the table look unsteady.
+  const key = JSON.stringify([hands, [...visible], stable, correctionRevision]);
+  let found = {}, questions = [];
+  if (session && key !== settled) finder.restart();
+  else if (session && automatic().length) {
+    if (visible.has('open')) {
+      // Play buttons lit during betting mean the table was misread, so check where they last appeared.
+      for (const k of automatic()) {
+        const last = finder.last[k];
+        if (last && matches(last.pixels, crop(last.box).data)) visible.add(k);
+      }
+    } else if (hands.dealer.length === 1 && hands.player.length > 1) {
+      ({ found, questions } = await findButtons());
+      for (const k of Object.keys(found)) visible.add(k);
+    }
+  }
+  settled = key;
+  return { hands, visible, numbers, found, questions, key };
 }
 
 async function validateLayout() {
@@ -407,6 +485,9 @@ function stop(reason, code) {
   run++;
   armed = false;
   session = latest = null;
+  if ($('verify').open) $('verify').close();
+  finder.reset();
+  settled = null;
   call('stop', { reason: code }).catch(() => setText('historyError', 'Could not finalize history. Check the table and storage.'));
   setText('phase', 'OFF');
   $('halt').disabled = $('start').disabled = $('undo').disabled = true;
@@ -423,21 +504,40 @@ $('halt').onclick = () => stop('Auto stopped. Check outstanding wagers manually.
 window.addEventListener('keydown', e => { if (session && e.key === 'Escape') $('halt').click(); });
 window.addEventListener('pagehide', () => { if (session) $('halt').click(); });
 
-async function verify(text) {
+/** Ask one question and return yes, no or an empty string if it was dismissed or the session ended. */
+async function ask(text, detail) {
   const dialog = $('verify');
   const token = run;
   setText('question', text);
+  setText('verifyTitle', detail ? 'Check a button' : 'Confirm table action');
+  setText('decline', detail ? 'No' : 'Go back');
+  setText('accept', detail ? 'Yes' : 'Confirm');
+  const view = $('picture');
+  view.hidden = !detail;
+  if (detail) {
+    const { picture, box } = detail;
+    view.width = picture.width;
+    view.height = picture.height;
+    const brush = view.getContext('2d');
+    brush.putImageData(picture, 0, 0);
+    brush.strokeStyle = '#75e4b1';
+    brush.lineWidth = 2;
+    brush.strokeRect(box.x - 3, box.y - 3, box.w + 6, box.h + 6);
+  }
   dialog.returnValue = '';
   dialog.showModal();
   await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
-  return token === run && dialog.returnValue === 'yes';
+  return token === run ? dialog.returnValue : '';
 }
+const verify = async text => await ask(text) === 'yes';
 
 $('watch').onclick = async () => {
   if (!await verify('Start a fresh shoe? Confirm that betting is open, the bet is zero, all seats are covered and no cards have been dealt since the shuffle.')) return;
   try { await validateLayout(); }
   catch (err) { message(err.message); return; }
   session = new AutoSession(cfg);
+  finder.reset();
+  settled = null;
   $('correction').hidden = cfg.mode !== 'manual';
   $('seatName').replaceChildren(...Object.entries(regions.hands).map(([key,label])=>new Option(label,key)));
   $('seatName').value = 'player';
@@ -559,7 +659,8 @@ async function tick(token) {
       const snapshot = await read();
       measure('Recognition',performance.now()-reading);
       if (token !== run) return;
-      const { hands, visible, numbers, key } = snapshot;
+      const { hands, visible, numbers, key, found, questions } = snapshot;
+      if (questions.length && !$('verify').open) void confirmButton(photograph(questions[0]));
       const open = visible.has('open'), clicking = live(cfg.mode);
       const view = key + '/' + numbers.timer;
       if (view !== lastView) { changedAt = lastTime; lastView = view; }
@@ -586,6 +687,8 @@ async function tick(token) {
         scoreKey = previous = pending = stats = null;
       }
       const missing = key.includes('?');
+      const looking = !open && hands.dealer.length === 1 && hands.player.length > 1
+        ? automatic().filter(k => ['hit','stand'].includes(k) && !visible.has(k)) : [];
       if (armed) {
         const readings = Object.fromEntries(Object.entries(hands).map(([seat,cards])=>[seat,cards.includes('?')]));
         await call('quality',{readings});
@@ -593,7 +696,8 @@ async function tick(token) {
       }
       setText('health', missing ? 'Check ranks · ' + Object.keys(hands).filter(k => hands[k].includes('?')).join(', ')
         : issue || (clicking ? 'Labels matched · Balance ' + display(numbers.balance) +
-          (cfg.seconds ? ' · Timer ' + (numbers.timer ?? 'unreadable') : '') : 'Read only · ' + modes[cfg.mode]));
+          (cfg.seconds ? ' · Timer ' + (numbers.timer ?? 'unreadable') : '') +
+          (looking.length ? ' · Looking for ' + looking.map(k => labels[k]).join(' and ') : '') : 'Read only · ' + modes[cfg.mode]));
       if (!armed) $('start').disabled = true;
       $('undo').disabled = !armed || !cfg.cancel || !session.placed || !open || !visible.has('cancel');
       if (visible.has('shuffle')) return stop('Shuffle detected. Watch the next fresh shoe.', 'shuffle');
@@ -666,7 +770,7 @@ async function tick(token) {
         }
         let waiting;
         if (armed && clicking) {
-          const result = await call('observe', { ...shot, round, hands, visible: [...visible], numbers,
+          const result = await call('observe', { ...shot, round, hands, visible: [...visible], numbers, found,
             observed: session.shoe.hands, manualUnits: adopted, stats: session.entry || {}, counts: session.openCounts || session.shoe.counts,
             units: adopted || (open && amount === session.placed ? amount : null) });
           if (token !== run) return;

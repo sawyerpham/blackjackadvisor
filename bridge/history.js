@@ -1,4 +1,5 @@
 import { pending } from './budget.js';
+import { decisions } from '../ui/guards.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -110,6 +111,26 @@ export class AutoHistory {
     }
     const row = store.db.prepare("SELECT body FROM records WHERE kind='layouts' AND id=?").get(name);
     return row ? JSON.parse(row.body) : null;
+  }
+
+  /** Remember which printed buttons the user confirmed or rejected. Stores places and colors, never images. */
+  buttons(host, name, answers) {
+    if (!host || typeof name !== 'string' || !name.trim() || name.length > 64) throw new Error('Check active setup.');
+    const store = this.store(host);
+    if (answers) {
+      const saved = {};
+      const color = list => Array.isArray(list) && list.length === 3 && list.every(n=>Number.isInteger(n) && n>=0 && n<=255);
+      for (const [key,list] of Object.entries(answers)) {
+        if (!decisions.includes(key) || !Array.isArray(list) || list.length > 10) throw new Error('Invalid button.');
+        saved[key] = list.map(({ready,x,y,ink,paper}) => {
+          if (typeof ready !== 'boolean' || ![x,y].every(n=>n>=0 && n<=1) || !color(ink) || !color(paper)) throw new Error('Invalid button.');
+          return {ready,x,y,ink,paper};
+        });
+      }
+      store.write('buttons',name,saved);
+    }
+    const row = store.db.prepare("SELECT body FROM records WHERE kind='buttons' AND id=?").get(name);
+    return row ? JSON.parse(row.body) : {};
   }
 
   review(host, id) {

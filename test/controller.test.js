@@ -45,7 +45,9 @@ const controller = await browser.newPage({ viewport: { width: 1100, height: 1000
 const table = await browser.newPage({ viewport: { width: 800, height: 500 } });
 const errors = [];
 controller.on('pageerror', e => errors.push(e.message));
-controller.setDefaultTimeout(6000);
+// GitHub's shared machines read text and write to disk many times slower than a real computer.
+const patience = process.env.GITHUB_ACTIONS ? 30000 : 6000;
+controller.setDefaultTimeout(patience);
 const rust = serve();
 try {
   const work = await browser.newPage({ viewport: null });
@@ -81,7 +83,7 @@ try {
       label(600, 90, 'USD 25');
       label(600, 150, window.balance || '1000');
       if (mode === 'setup' || mode === 'play') {
-        ['Hit', 'Stand', 'Double', 'Split'].forEach((r, i) => label(50 + i * 135, 280, r));
+        ['Hit', 'Stand', 'Double', 'Split'].forEach((r, i) => label(50 + i * 135 + (window.shift || 0), 280, r));
       }
       if (mode === 'setup' || mode === 'open') {
         label(50, 360, 'Bet open');
@@ -93,8 +95,16 @@ try {
     canvas.addEventListener('click', e => window.clicks.push([e.clientX, e.clientY]));
   };
   await table.evaluate(drawTable);
-  const { dispatch } = await tableTransport(table, tmp);
+  const { dispatch } = await tableTransport(table, tmp, undefined, process.env.GITHUB_ACTIONS ? 5000 : undefined);
   // Stand in for the Tauri commands in desktop/src/main.rs, using the same Rust reader, scorer and planner.
+  const probe = Buffer.alloc(8 + 64 * 64 * 4);
+  probe.writeUInt32LE(64, 0);
+  probe.writeUInt32LE(64, 4);
+  const readable = await rust.request({ op: 'text' }, probe).then(() => true, error => {
+    if (!error.message.includes('Install a Windows language')) throw error;
+    console.log('SKIPPED — no text recognition language here, so buttons are highlighted by hand.');
+    return false;
+  });
   await controller.exposeFunction('nativeCall', async (name, args) => {
     try {
       if (name === 'initialize') return { result: (await dispatch({ op: 'stop', reason: 'layout' }), false) };
@@ -105,6 +115,8 @@ try {
         return { result: Buffer.concat([Buffer.from(JSON.stringify({...meta,length:image.length})+'\n'),image]).toString('base64') };
       }
       if (name === 'checked') return errors.push(args.error), {};
+      // BJ_SLOW_TEXT imitates a computer that reads text slowly.
+      if (name === 'text') await new Promise(resolve => setTimeout(resolve, Number(process.env.BJ_SLOW_TEXT) || 0));
       if (name !== 'control') return { result: await rust.request({ op: name }, Buffer.from(args, 'base64')) };
       const { command } = args;
       return { result: await (['score', 'next'].includes(command.op) ? rust.request(command) : dispatch(command)) };
@@ -139,9 +151,23 @@ try {
   await click('save');
   await controller.waitForFunction(() => document.querySelector('#saved').options.length === 2);
   await click('configure');
-  async function snap() {
+  let asked = [];
+  /** Answer each button question until the condition holds, checking that the picture is shown. */
+  async function answer(value, done) {
+    for (;;) {
+      const state = await controller.waitForFunction(done => document.querySelector('#verify').open ? 'ask' : eval(done) ? 'done' : '', done);
+      if (await state.jsonValue() === 'done') return;
+      const question = await controller.innerText('#question');
+      if (question === asked.at(-1)) { await controller.waitForTimeout(20); continue; }
+      assert.match(question, /^Is this the \w+ button/);
+      assert.ok(await controller.evaluate(() => !document.querySelector('#picture').hidden && document.querySelector('#picture').width > 40));
+      asked.push(question);
+      await controller.click('#verify [value=' + value + ']');
+    }
+  }
+  async function snap(value = 'no') {
     await click('capture');
-    await controller.waitForFunction(() => !document.querySelector('#capture').disabled && !document.querySelector('#stage').hidden);
+    await answer(value, "!document.querySelector('#capture').disabled && !document.querySelector('#stage').hidden");
   }
   async function mark(key, x, y, w = 108, h = 40) {
     await controller.selectOption('#target', key);
@@ -156,6 +182,8 @@ try {
     await controller.waitForSelector('#tile-' + key);
   }
   await snap();
+  // Rejected buttons can still be highlighted by hand, as in earlier versions.
+  assert.equal(asked.length, readable ? 4 : 0);
   for (const [i, key] of ['dealer','player','other1'].entries()) await mark(key, 42, 32 + i * 70, 400, 39);
   for (const [i, key] of ['hit','stand','double','split'].entries()) await mark(key, 54 + i * 135, 284);
   await mark('open', 54, 364);
@@ -199,7 +227,7 @@ try {
   await arm();
   const draws = async (hands, mode, amount) => table.evaluate(args => window.draw(...args), [hands, mode, amount]);
   const dealt = n => controller.waitForFunction(n => document.querySelector('#stats').textContent.startsWith(n + '/'), n);
-  const clicks = n => table.waitForFunction(n => window.clicks.length >= n, n, { timeout: 6000 });
+  const clicks = n => table.waitForFunction(n => window.clicks.length >= n, n, { timeout: patience });
   await draws([['2'],[],['5','6']], 'deal');
   await dealt(3);
   assert.match(await controller.innerText('#confidence'), /Template match.*%/);
@@ -308,7 +336,14 @@ try {
   assert.deepEqual(numeric, ['100050', null, '1995', null]);
   await controller.locator('#history').evaluate(el => el.open = false);
   for (const mode of ['semi', 'play', 'bet']) {
-    await table.evaluate(() => { window.balance = '1000'; window.clicks = []; window.draw(undefined, 'setup'); });
+    // Semi confirms its buttons while frozen, then finds them elsewhere. Play first meets them during a hand.
+    asked = [];
+    await table.evaluate(mode => {
+      window.balance = '1000';
+      window.clicks = [];
+      window.shift = 0;
+      window.draw(undefined, mode === 'play' ? 'open' : 'setup');
+    }, mode);
     await controller.locator('#options').evaluate(el => el.open = true);
     await controller.selectOption('[name=mode]', mode);
     await controller.fill('[name=name]', 'Practice ' + mode);
@@ -316,9 +351,10 @@ try {
     await controller.fill('[name=limit]', '1');
     await controller.fill('[name=rounds]', '1');
     await click('configure');
-    await snap();
+    await snap('yes');
+    assert.equal(asked.length, readable && mode === 'semi' ? 4 : 0);
     for (const [i, key] of ['dealer','player','other1'].entries()) await mark(key, 42, 32 + i * 70, 400, 39);
-    if (mode !== 'bet') for (const [i, key] of ['hit','stand','double','split'].entries()) await mark(key, 54 + i * 135, 284);
+    if (mode !== 'bet' && !readable) for (const [i, key] of ['hit','stand','double','split'].entries()) await mark(key, 54 + i * 135, 284);
     await mark('open', 54, 364);
     if (mode !== 'play') await mark('chip', 189, 364);
     await mark('identity', 604, 34);
@@ -330,6 +366,7 @@ try {
     await mark('sum1', 324, 364);
     await table.evaluate(() => window.draw());
     await arm();
+    if (readable) await table.evaluate(() => window.shift = 38);
     if (mode === 'semi') {
       await controller.waitForSelector('#approve');
       assert.deepEqual(await table.evaluate(() => window.clicks), []);
@@ -341,12 +378,23 @@ try {
     if (mode === 'play') await controller.waitForTimeout(1050);
     else await controller.waitForFunction(() => document.querySelector('#message').textContent.includes('Bet sent'));
     await draws([['T'],['T','8'],['K','7']], 'play');
+    if (mode === 'play' && readable) {
+      await controller.waitForSelector('#verify[open]');
+      assert.equal(await table.evaluate(() => window.clicks.length), 1);
+      await answer('yes', "document.querySelector('#log').innerText.split('Confirmed Split').length === 3");
+      assert.deepEqual(asked.map(q => q.split(' ')[3]), ['Hit','Stand','Double','Split']);
+    }
     await dealt(5);
     if (mode === 'bet') {
       assert.equal(await table.evaluate(() => window.clicks.length), 1);
       await table.mouse.click(240, 305);
     }
     await clicks(2);
+    if (mode !== 'bet') {
+      const [x, y] = await table.evaluate(() => window.clicks[1]);
+      const left = readable ? 223 : 185;
+      assert.ok(x > left && x < left + 116 && y > 280 && y < 328, 'Stand clicked at ' + [x, y]);
+    }
     await draws([['T','9'],['T','8'],['K','7']], 'deal');
     await dealt(6);
     await table.evaluate(() => { window.balance = '975'; window.draw(); });

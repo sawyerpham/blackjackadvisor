@@ -41,6 +41,33 @@ observe(full, final, []);
 const result = observe(full, empty, bet, { round: 2, numbers: { balance: 105000 } });
 assert.equal(result.delta, 5000);
 assert.match(full.limits.check(), /Profit/);
+{
+  // Play buttons left out of the setup are clicked only where the current reading found them.
+  const s = { ...base }, { buttons, hands } = targets(s), { markers, numbers } = guardTargets(s);
+  const boxes = Object.fromEntries(Object.keys({ ...buttons, ...hands, ...markers, ...numbers })
+    .map((k,i) => [k, { x: i * 30, y: 20, w: 24, h: 24 }]));
+  const { hit, chip, ...rest } = boxes;
+  assert.throws(() => new AutoSafety(s, rest, 100000, 1), /Missing calibration · chip/);
+  const named = () => {
+    const g = new AutoSafety(s, { ...rest, chip }, 100000, 1);
+    observe(g, empty, bet);
+    click(g, opening);
+    return g;
+  };
+  const place = { x: 200, y: 300, w: 40, h: 14 }, step = { key: 'hit', length: 2 };
+  const ok = named();
+  observe(ok, deal, controls, { found: { hit: place } });
+  assert.deepEqual(click(ok, step), { x: 220, y: 307 });
+  const absent = named();
+  observe(absent, deal, controls);
+  assert.throws(() => click(absent, step), /not verified/);
+  const stale = named();
+  observe(stale, deal, controls, { found: { hit: place } });
+  observe(stale, deal, controls);
+  assert.throws(() => click(stale, step), /not verified/);
+  for (const found of [{ hit: boxes.player }, { hit: { ...place, x: -5 } }, { hit: { ...place, w: 2 } }, { chip: place },
+    { stand: place }, { constructor: place }]) assert.throws(() => observe(named(), deal, controls, { found }), /Invalid button/);
+}
 const play = guard({ mode: 'play' });
 observe(play, empty, bet);
 assert.throws(() => click(play, opening), /unavailable/);

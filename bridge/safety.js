@@ -1,5 +1,5 @@
 import { Limits, permitted, live, checkReading, guardTargets, decisions, turnAllowed } from '../ui/guards.js';
-import { targets } from '../ui/state.js';
+import { targets, overlaps } from '../ui/state.js';
 import net from 'node:net';
 
 /** Reserve the local click lock for one Auto controller and resolve to its release callback. */
@@ -12,6 +12,9 @@ export async function claimClicks() {
   lock.unref();
   return () => lock.close();
 }
+
+const valid = (b, size) => !!b && [b.x,b.y,b.w,b.h].every(Number.isSafeInteger) &&
+  b.x >= 0 && b.y >= 0 && b.w >= size && b.h >= size;
 
 export function approvalId(round, step) {
   return [round, step.add || step.goal ? 'opening' : step.key, step.goal || step.length].join('/');
@@ -30,11 +33,11 @@ export class AutoSafety {
     const { numbers, markers } = guardTargets(cfg);
     const { hands, buttons } = targets(cfg);
     for (const key of Object.keys({ ...hands, ...buttons, ...numbers, ...markers })) {
-      const b = boxes[key];
-      if (!b || ![b.x,b.y,b.w,b.h].every(Number.isSafeInteger) || b.w < 10 || b.h < 10) {
-        throw new Error('Missing calibration · ' + key);
-      }
+      // Play buttons may be left out. The controller then supplies their place with each reading.
+      if (!boxes[key] && decisions.includes(key)) continue;
+      if (!valid(boxes[key], 10)) throw new Error('Missing calibration · ' + key);
     }
+    this.rows = Object.keys(hands).map(key => boxes[key]);
     this.cfg = cfg;
     this.boxes = boxes;
     this.limits = new Limits(cfg, balance);
@@ -48,10 +51,15 @@ export class AutoSafety {
     this.clicked = new Set();
   }
 
-  observe({ round, hands, visible, numbers, observed, manualUnits, id }) {
+  observe({ round, hands, visible, numbers, observed, manualUnits, id, found = {} }) {
     const seen = new Set(visible);
     const issue = checkReading(this.cfg, { visible: seen, hands, numbers });
     if (issue) throw new Error(issue);
+    const places = Object.entries(found);
+    for (const [key, b] of places) {
+      if (!decisions.includes(key) || this.boxes[key] || !valid(b, 8) || this.rows.some(row => overlaps(row, b)) ||
+          places.some(([other, a]) => other !== key && overlaps(a, b))) throw new Error('Invalid button location.');
+    }
     let result;
     if (round !== this.round) {
       if (round !== this.round + 1 || !seen.has('open') || !seen.has('sum0')) throw new Error('Unexpected round change.');
@@ -63,7 +71,7 @@ export class AutoSafety {
       this.reset();
     }
     this.hands = observed;
-    this.snapshot = { id, hands, seen, numbers };
+    this.snapshot = { id, hands, seen, numbers, found };
     if (this.cfg.mode === 'play' && manualUnits && !this.units) {
       this.limits.reserve(manualUnits);
       this.limits.commit(manualUnits, false);
@@ -81,6 +89,8 @@ export class AutoSafety {
     if (round !== this.round || !permitted(cfg.mode, key) || snapshot?.id !== id ||
         !snapshot.seen.has(key)) throw new Error('Action unavailable in this mode or frame.');
     const { seen, hands, numbers } = snapshot;
+    const b = this.boxes[key] ?? snapshot.found[key];
+    if (!b) throw new Error('Button location not verified.');
     if (seen.has('queued') || seen.has('shuffle')) throw new Error('Choice queued or shuffle detected.');
     if (cfg.seconds && (!Number.isInteger(numbers.timer) || numbers.timer < cfg.seconds)) throw new Error('Too little time to act.');
     const limit = limits.check();
@@ -116,7 +126,6 @@ export class AutoSafety {
     }
     this.clicked.add(signature);
     if (step.next !== 'select') this.approved = null;
-    const b = this.boxes[key];
     return { x: Math.floor(b.x + b.w / 2), y: Math.floor(b.y + b.h / 2) };
   }
 }
